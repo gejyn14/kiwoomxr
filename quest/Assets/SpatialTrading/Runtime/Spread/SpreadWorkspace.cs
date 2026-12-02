@@ -132,8 +132,9 @@ namespace SpatialTrading.Spread
                 _byId[panel.Id] = panel;
                 panel.Dismissed += (p, direction) => Dismiss(p.Id, direction);
                 var id = panel.Id;
-                // The close button (×) is the non-gesture alternative to the flick: same path, thrown to the right.
-                if (panel.Content != null) panel.Content.CloseRequested += () => Dismiss(id, Rotation * Vector3.right);
+                // The close button (×) is the non-gesture alternative to the flick: same path, thrown to the panel's own right.
+                var self = panel;
+                if (panel.Content != null) panel.Content.CloseRequested += () => Dismiss(id, self.transform.rotation * Vector3.right);
                 switch (panel.Content)
                 {
                     case WatchlistPanel watchlist:
@@ -433,6 +434,9 @@ namespace SpatialTrading.Spread
             Render();
             LayoutChanged?.Invoke();
         }
+
+        /// <summary>Puts a panel back on its current pose (grid cell or free pose) after a release that did not move it.</summary>
+        public void Return(PanelId id) => Apply(id, true);
 
         private void Apply(PanelId id, bool animate)
         {

@@ -51,6 +51,10 @@ namespace SpatialTrading.Spread
 
         private readonly FlickDetector _flick = new FlickDetector();
         private readonly List<(float t, Vector3 p)> _trail = new List<(float, Vector3)>();
+        /// <summary>A release closer than this to where the grab started is a click or a jitter: the panel goes back to its
+        /// own pose instead of being dropped (a drop would float it off the grid and turn it).</summary>
+        public const float StillReleaseMeters = 0.03f;
+        private Vector3 _grabStart;
         private PanelRect _rect;
         private bool _moving, _resizing;
         private Vector3 _resizeTopLeft;
@@ -206,6 +210,7 @@ namespace SpatialTrading.Spread
             var t = Time.unscaledTime;
             _flick.Begin(t, p.x, p.y, p.z);
             _trail.Add((t, p));
+            _grabStart = p;
             return true;
         }
 
@@ -218,6 +223,7 @@ namespace SpatialTrading.Spread
             SetGrabMarkLit();
             var t = Time.unscaledTime;
             if (allowFlick && _flick.ReleaseIsFlick(t)) Dismissed?.Invoke(this, ThrowDirection(t));
+            else if ((transform.position - _grabStart).sqrMagnitude < StillReleaseMeters * StillReleaseMeters) _workspace.Return(_id);
             else _workspace.Drop(_id, transform.position);
         }
 
