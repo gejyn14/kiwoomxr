@@ -27,11 +27,11 @@ Quest 3 eye tracking is not an input capability. “Selected visual context” m
 
 ## Trader spread workspace (current scene)
 
-`TraderSpread` replaces the Focus picker. Six flat panels sit on a grid in two planes within about ±30° of straight ahead: 관심종목 (watchlist: 키움증권, 삼성전자, SK하이닉스, 코스피, each with price, 전일대비, a status label and a 20-day mini chart), one big chart for the selected instrument (1D / 4H), 잔고, 호가 and 뉴스 on the eye plane about 1.10 m ahead, and 주문 on a hand plane about 0.45 m ahead at 0.7× scale (the order panel is poked with a finger; the eye plane is read and ray-pointed). Panels never pitch or roll; only yaw follows the user. Gestures change presentation only and never touch order state, except that dismissing the order panel cancels a prepared ticket. The order panel's controls are the 유형 (order type) buttons, 매수 준비 and 확인; 확인 sends nothing, 매도 stays locked, and there is no 취소 button. Layout numbers are in the [comfort design](superpowers/specs/2026-11-05-spread-comfort-design.md).
+`TraderSpread` replaces the Focus picker. Six flat panels start on a grid in two planes within about ±30° of straight ahead (a panel the user moves leaves the grid and stays where it is released): 관심종목 (watchlist: 키움증권, 삼성전자, SK하이닉스, 코스피, each with price, 전일대비, a status label and a 20-day mini chart), one big chart for the selected instrument (1D / 4H), 잔고, 호가 and 뉴스 on the eye plane about 1.10 m ahead, and 주문 on a hand plane about 0.45 m ahead at 0.7× scale (the order panel is poked with a finger; the eye plane is read and ray-pointed). Panels never pitch or roll; only yaw follows the user. Gestures change presentation only and never touch order state, except that dismissing the order panel cancels a prepared ticket. The order panel's controls are the 유형 (order type) buttons, 매수 준비 and 확인; 확인 sends nothing, 매도 stays locked, and there is no 취소 button. Layout numbers are in the [comfort design](superpowers/specs/2026-11-05-spread-comfort-design.md).
 
 | Intent | Hand / controller | Editor backup |
 | --- | --- | --- |
-| Move | Grab the top bar or body; on release the panel snaps to the grid in 0.12 s | Mouse drag |
+| Move | Grab the top bar or body; on release the panel stays where it is, turned to face you (yaw only). 0.40–3.0 m from the head; nearer than 0.775 m it shows at 0.7×. Panels may overlap. Restore and 기본 배치로 put panels back on the grid | Mouse drag |
 | Resize | Grab the corner handle (bottom-right, cyan; amber on the order panel; 55 mm grab area); size changes in whole grid cells and snaps on release. The chart's detail follows its size (line, candles, candles with axes) | Mouse drag on the handle |
 | Dismiss | Press the × at the right end of the panel's top bar, or flick the panel (about 1.2 m/s over 0.15 m); both take the same path: it flies off and fades with a short whoosh | Click the × (the mouse hit-tests it), or a fast mouse drag |
 | Restore | Press the panel's icon in the always-visible dock (a thin bar under the top row's left end) | Click the icon (dock buttons have colliders) |
@@ -55,7 +55,7 @@ The spec's headset list ([comfort design §5](superpowers/specs/2026-11-05-sprea
 
 Also on the headset:
 
-- Grab a panel's top bar or body, move it and release: it snaps in about 0.12 s and stays flat.
+- Grab a panel's top bar or body, move it and release: it stays where you let go, turned to face you, and stays upright.
 - Flick-throw a panel, and press its ×: both fly off, fade and whoosh. Close the order panel during a preview: the preview is cancelled.
 - Drag the corner handle: the size changes in whole cells and snaps on release.
 - The dock stays visible; pressing an icon restores that panel; 기본 배치로 resets the layout. The palm-up gesture does nothing by default.

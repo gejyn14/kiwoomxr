@@ -12,7 +12,7 @@ namespace SpatialTrading.Spread
     /// <summary>
     /// One per spread panel root. Follows its <see cref="Grabbable"/> while held, feeds the <see cref="FlickDetector"/>,
     /// and on release either raises <see cref="Dismissed"/> (a flick) or hands the drop point to the workspace, then
-    /// eases into the snapped grid position. The bottom-right corner handle (its own Grabbable) resizes in whole cells: its
+    /// eases into its placed pose. The bottom-right corner handle (its own Grabbable) resizes in whole cells: its
     /// transform and 55 mm grab square sit on the panel corner, the 34 mm triangle mark just inside it.
     /// Rotation is yaw only (the workspace's for grid panels, facing the wearer for floating ones), pitch and roll 0. Scale is the plane's
     /// (<see cref="SpreadLayout.ScaleFor"/>: eye 1, hand 0.7); the canvas keeps 50 mm cells in its own units.

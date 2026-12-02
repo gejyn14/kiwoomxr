@@ -348,7 +348,7 @@ namespace SpatialTrading.Spread
             return rect;
         }
 
-        /// <summary>Whole-cell resize from the bottom-right handle; keeps the top-left corner when that spot is free.</summary>
+        /// <summary>Whole-cell resize from the bottom-right handle; keeps the top-left corner (a grid panel when that spot is free; a floating panel always).</summary>
         public PanelRect Resize(PanelId id, int width, int height)
         {
             var before = _layout[id];
