@@ -216,7 +216,10 @@ namespace SpatialTrading.Spread
             {
                 case PointerEventType.Select: BeginResize(); break;
                 case PointerEventType.Unselect:
-                case PointerEventType.Cancel: EndResize(); break;
+                case PointerEventType.Cancel:
+                    if (_resizing) EndResize();
+                    else if (_handle != null) ResetHandle();
+                    break;
             }
         }
 
@@ -228,7 +231,10 @@ namespace SpatialTrading.Spread
                 case PointerEventType.Unhover: _spinHovers = Mathf.Max(0, _spinHovers - 1); SetSpinLit(); break;
                 case PointerEventType.Select: BeginSpin(); break;
                 case PointerEventType.Unselect:
-                case PointerEventType.Cancel: EndSpin(); break;
+                case PointerEventType.Cancel:
+                    if (_spinning) EndSpin();
+                    else if (_spinHandle != null) ResetSpinHandle(); // a refused begin leaves the SDK-moved handle off its spot
+                    break;
             }
         }
 
@@ -262,7 +268,10 @@ namespace SpatialTrading.Spread
             if (!_spinning) return;
             _spinning = false;
             SetSpinLit();
-            _workspace.SetSpin(_id, transform.eulerAngles.y);
+            var moved = _spinHandle != null ? (_spinHandle.position - _spinStart).magnitude : 0f;
+            // A tap on a grid panel puts it back instead of floating it.
+            if (moved < StillReleaseMeters && !_workspace.IsFloating(_id)) _workspace.Return(_id);
+            else _workspace.SetSpin(_id, transform.eulerAngles.y);
             if (_spinHandle != null) ResetSpinHandle();
         }
 
@@ -356,16 +365,24 @@ namespace SpatialTrading.Spread
             {
                 // Turned toward the wearer and tilted toward the eyes even mid-grab, so the release pose is what the hand
                 // sees. A panel turned by hand keeps its angle.
-                if (!_workspace.IsSpun(_id))
+                if (_workspace.IsSpun(_id))
+                {
+                    // The body's free transformer lets the wrist turn the panel; a hand-turned panel keeps its stored angle.
+                    _workspace.PoseFor(_id, out _, out var stored);
+                    transform.rotation = stored;
+                }
+                else
                 {
                     var head = _workspace.Head;
                     if (head != null)
                     {
                         var p = transform.position;
                         var hp = head.position;
-                        var horizontal = Mathf.Sqrt((p.x - hp.x) * (p.x - hp.x) + (p.z - hp.z) * (p.z - hp.z));
+                        var fallbackYaw = _workspace.Rotation.eulerAngles.y;
+                        var (cx, cz) = FreePlacement.ClampDistance(hp.x, hp.z, p.x, p.z, fallbackYaw);
+                        var horizontal = Mathf.Sqrt((cx - hp.x) * (cx - hp.x) + (cz - hp.z) * (cz - hp.z));
                         transform.rotation = Quaternion.Euler(FreePlacement.TiltDeg(hp.y, p.y, horizontal),
-                            FreePlacement.FacingYawDeg(hp.x, hp.z, p.x, p.z, _workspace.Rotation.eulerAngles.y), 0f);
+                            FreePlacement.FacingYawDeg(hp.x, hp.z, cx, cz, fallbackYaw), 0f);
                     }
                     else transform.rotation = _workspace.Rotation;
                 }
@@ -373,9 +390,9 @@ namespace SpatialTrading.Spread
             }
             if (_spinning && _spinHandle != null)
             {
-                _spinHandle.rotation = transform.rotation; // the handle rides the panel; its own turn is undone
                 var drag = Vector3.Dot(_spinHandle.position - _spinStart, _spinRight);
                 transform.rotation = Quaternion.Euler(0f, _spinStartYaw + FreePlacement.SpinDeg(drag), 0f);
+                _spinHandle.rotation = transform.rotation; // the handle rides the panel; its own turn is undone
             }
             if (_resizing)
             {
