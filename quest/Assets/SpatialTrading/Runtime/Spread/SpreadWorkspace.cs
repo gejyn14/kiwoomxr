@@ -103,9 +103,10 @@ namespace SpatialTrading.Spread
 
         public Vector3 WorldCenter(PanelRect r) => _originPosition + _originRotation * LocalCenter(r);
 
-        /// <summary>True when the panel was turned by hand (spin handle): it keeps that yaw, flat, wherever it is moved.</summary>
+        /// <summary>True when the panel has left the grid (moved or turned by hand).</summary>
         public bool IsFloating(PanelId id) => _layout.IsFloating(id);
 
+        /// <summary>True when the panel was turned by hand (spin handle): it keeps that yaw, flat, wherever it is moved.</summary>
         public bool IsSpun(PanelId id) => _layout.IsFloating(id) && _free.TryGetValue(id, out var f) && f.spun;
 
         /// <summary>World pose of a panel: a floating one keeps its stored workspace-relative spot, yaw and pitch, a grid one sits in
