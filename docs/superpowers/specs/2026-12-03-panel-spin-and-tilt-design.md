@@ -47,7 +47,7 @@
 ## 4. 바뀌는 곳
 
 - `Domain/FreePlacement.cs`
-  - 올려본 각 계산을 더한다: `TiltDeg(headY, horizontalDistance, panelY)`, ±60° 제한.
+  - 올려본 각 계산을 더한다: `TiltDeg(headY, panelY, horizontalDistance)`, ±60° 제한.
   - 끈 거리를 각도로 바꾸는 함수를 더한다(0.5 m = 360°).
   - 둘 다 엔진 없는 함수로 두고 테스트로 고정한다.
 - `Runtime/Spread/SpreadWorkspace.cs`
