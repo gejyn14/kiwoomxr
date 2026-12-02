@@ -222,5 +222,41 @@ namespace SpatialTrading.Tests
             Assert.That(TraderCatalog.Charts.Select(c => c.Code), Is.EqualTo(new[] { "039490", "005930", "000660", "001" }));
             Assert.That(TraderCatalog.OrderableCode, Is.EqualTo("005930"));
         }
+
+        [Test] public void FloatSetsPlaneKeepsSize()
+        {
+            var l = SpreadLayout.TraderDefault(); var r = l.Float(PanelId.Order, Plane.Eye);
+            Assert.That(r.Plane, Is.EqualTo(Plane.Eye)); Assert.That((r.Width, r.Height), Is.EqualTo((9, 6)));
+            Assert.That(l.IsFloating(PanelId.Order), Is.True); Assert.That(l[PanelId.Order], Is.EqualTo(r));
+        }
+
+        [Test] public void FloatingPanelDoesNotBlockGridDrop()
+        {
+            var l = SpreadLayout.TraderDefault(); l.Float(PanelId.OrderBook, Plane.Eye);
+            // News centre on the OrderBook's default cells (x 1..7, y -7..3): x = (1 + 5/2)*0.05, y = (-7 + 11/2)*0.05
+            var r = l.Drop(PanelId.News, Plane.Eye, 0.175f, -0.075f);
+            Assert.That(r, Is.EqualTo(new PanelRect(Plane.Eye, 1, -7, 5, 11)));
+        }
+
+        [Test] public void FloatingResizeIgnoresOverlapButKeepsLimits()
+        {
+            var l = SpreadLayout.TraderDefault(); l.Float(PanelId.Chart, Plane.Eye);
+            Assert.That(l.Resize(PanelId.Chart, 16, 10).Width, Is.EqualTo(16));
+            Assert.That(l.Resize(PanelId.Chart, 40, 40), Is.EqualTo(new PanelRect(Plane.Eye, -7, -2, 16, 10)));
+        }
+
+        [Test] public void RestoreClearsFloating()
+        {
+            var l = SpreadLayout.TraderDefault(); l.Float(PanelId.Order, Plane.Eye); l.Dismiss(PanelId.Order);
+            Assert.That(l.Restore(PanelId.Order), Is.EqualTo(new PanelRect(Plane.Hand, -2, -3, 9, 6)));
+            Assert.That(l.IsFloating(PanelId.Order), Is.False);
+        }
+
+        [Test] public void ResetAndGridDropClearFloating()
+        {
+            var l = SpreadLayout.TraderDefault(); l.Float(PanelId.Chart, Plane.Hand); l.Float(PanelId.News, Plane.Eye);
+            l.Drop(PanelId.News, Plane.Eye, 0.52f, -0.04f); Assert.That(l.IsFloating(PanelId.News), Is.False);
+            l.Reset(); Assert.That(l.IsFloating(PanelId.Chart), Is.False); Assert.That(l[PanelId.Chart], Is.EqualTo(new PanelRect(Plane.Eye, -7, -2, 8, 6)));
+        }
     }
 }

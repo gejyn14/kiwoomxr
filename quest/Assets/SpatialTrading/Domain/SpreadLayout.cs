@@ -52,6 +52,8 @@ namespace SpatialTrading.Domain
 
         readonly Dictionary<PanelId, PanelRect> rects = new Dictionary<PanelId, PanelRect>();
         readonly HashSet<PanelId> dismissed = new HashSet<PanelId>();
+        // Panels placed freely in the room: their grid X/Y mean nothing and they never block the grid.
+        readonly HashSet<PanelId> floating = new HashSet<PanelId>();
 
         SpreadLayout() { }
 
@@ -87,6 +89,16 @@ namespace SpatialTrading.Domain
 
         public bool IsDismissed(PanelId id) => dismissed.Contains(id);
 
+        public bool IsFloating(PanelId id) => floating.Contains(id);
+
+        /// <summary>Marks the panel as floating on the given plane; size is kept, X/Y are meaningless from here on.</summary>
+        public PanelRect Float(PanelId id, Plane plane)
+        {
+            var cur = rects[id];
+            floating.Add(id);
+            return Store(id, new PanelRect(plane, cur.X, cur.Y, cur.Width, cur.Height));
+        }
+
         public IReadOnlyList<PanelId> Dismissed
         {
             get
@@ -103,7 +115,9 @@ namespace SpatialTrading.Domain
             var cell = CellMetersFor(plane);
             int x = (int)Math.Round(xMeters / cell - cur.Width / 2.0, MidpointRounding.AwayFromZero);
             int y = (int)Math.Round(yMeters / cell - cur.Height / 2.0, MidpointRounding.AwayFromZero);
-            return Place(id, plane, x, y, cur.Width, cur.Height, out var placed) ? Store(id, placed) : cur;
+            if (!Place(id, plane, x, y, cur.Width, cur.Height, out var placed)) return cur;
+            floating.Remove(id);
+            return Store(id, placed);
         }
 
         public PanelRect Resize(PanelId id, int width, int height)
@@ -112,6 +126,7 @@ namespace SpatialTrading.Domain
             var cur = rects[id];
             int w = Math.Max(minW, Math.Min(maxW, width));
             int h = Math.Max(minH, Math.Min(maxH, height));
+            if (floating.Contains(id)) return Store(id, new PanelRect(cur.Plane, cur.X, cur.Y, w, h));
             return Place(id, cur.Plane, cur.X, cur.Y, w, h, out var placed) ? Store(id, placed) : cur;
         }
 
@@ -123,6 +138,7 @@ namespace SpatialTrading.Domain
             var d = DefaultRect(id);
             Place(id, d.Plane, d.X, d.Y, d.Width, d.Height, out var r);
             dismissed.Remove(id);
+            floating.Remove(id);
             rects[id] = r;
             return r;
         }
@@ -130,6 +146,7 @@ namespace SpatialTrading.Domain
         public void Reset()
         {
             dismissed.Clear();
+            floating.Clear();
             foreach (var id in Ids) rects[id] = DefaultRect(id);
         }
 
@@ -170,7 +187,7 @@ namespace SpatialTrading.Domain
         {
             foreach (var id in Ids)
             {
-                if (id == self || dismissed.Contains(id)) continue;
+                if (id == self || dismissed.Contains(id) || floating.Contains(id)) continue;
                 if (rects[id].Overlaps(r)) return true;
             }
             return false;
