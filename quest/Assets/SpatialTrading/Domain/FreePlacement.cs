@@ -11,6 +11,8 @@ namespace SpatialTrading.Domain
         public const float MinDistance = 0.40f;
         public const float MaxDistance = 3.0f;
         public const float HandPlaneWithin = 0.775f;
+        public const float MaxTiltDeg = 60f;
+        public const float SpinMetersPerTurn = 0.5f;
         const float Eps = 1e-3f;
 
         /// <summary>Pulls (x, z) to a horizontal distance within [MinDistance, MaxDistance] of the head.</summary>
@@ -42,5 +44,15 @@ namespace SpatialTrading.Domain
             float dx = x - headX, dz = z - headZ;
             return MathF.Sqrt(dx * dx + dz * dz) < HandPlaneWithin ? Plane.Hand : Plane.Eye;
         }
+
+        /// <summary>Pitch (Unity Euler x, + = leaning forward) that turns a panel's face toward the head, clamped to +-MaxTiltDeg.</summary>
+        public static float TiltDeg(float headY, float panelY, float horizontalDistance)
+        {
+            float deg = MathF.Atan2(headY - panelY, horizontalDistance) * 180f / MathF.PI;
+            return MathF.Max(-MaxTiltDeg, MathF.Min(MaxTiltDeg, deg));
+        }
+
+        /// <summary>Yaw change for a drag of the spin handle along the panel's right axis.</summary>
+        public static float SpinDeg(float dragMeters) => dragMeters / SpinMetersPerTurn * 360f;
     }
 }
