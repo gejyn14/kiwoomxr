@@ -35,12 +35,20 @@ namespace SpatialTrading.Components
         /// button may reach into this many millimetres of the corner, in both directions.</summary>
         public const float HandleClearMm = 27.5f;
         /// <summary>The ray-grab strip on a panel's top edge reaches this far down into the panel (it starts 8 mm above
-        /// the edge); no button may overlap its footprint.</summary>
-        public const float GrabStripDepthMm = 20f;
+        /// the edge); no button may overlap its footprint. 32 + 8 mm is about 2.1° at 1.10 m: a hand ray's jitter on
+        /// Quest 3 made the earlier 28 mm (1.5°) strip hard to hit.</summary>
+        public const float GrabStripDepthMm = 32f;
         public const float GrabStripOverhangMm = 8f;
 
         /// <summary>Width of the centred ray-grab strip for a panel <paramref name="panelWidthMm"/> wide.</summary>
-        public static float GrabStripWidthMm(float panelWidthMm) => Mathf.Min(panelWidthMm * .3f, 140f);
+        public static float GrabStripWidthMm(float panelWidthMm) => Mathf.Min(panelWidthMm * .4f, 200f);
+
+        /// <summary>The visible grab bar inside the strip: its width for a strip <paramref name="stripWidthMm"/> wide, and
+        /// its height. It brightens while a ray or hand hovers the strip.</summary>
+        public static float GrabMarkWidthMm(float stripWidthMm) => stripWidthMm * .6f;
+        public const float GrabMarkHeightMm = 6f;
+        public const float GrabMarkAlpha = .55f;
+        public const float GrabMarkHoverAlpha = 1f;
 
         /// <summary>Millimetres per grid cell (canvas units).</summary>
         public const float CellMm = SpreadLayout.CellMeters * 1000f;
