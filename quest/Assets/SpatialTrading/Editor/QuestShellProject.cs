@@ -314,6 +314,29 @@ namespace SpatialTrading.Editor
             triangle.color = HoloStyle.Alpha(accent, .9f);
             triangle.raycastTarget = false;
 
+            var spin = new GameObject("Spin handle");
+            spin.transform.SetParent(root.transform, false);
+            var spinCollider = spin.AddComponent<BoxCollider>();
+            spinCollider.size = new Vector3(SpreadPanel.HandleHitSize, SpreadPanel.HandleHitSize, .02f);
+            var spinBody = spin.AddComponent<Rigidbody>();
+            QuickActionsAPI.AddGrabInteraction(spin);
+            QuickActionsAPI.AddRayGrabInteraction(spin);
+            ConfigureGrab(spin, spinBody);
+            var spinMarkObject = new GameObject("Spin mark", typeof(RectTransform), typeof(Canvas), typeof(CanvasGroup));
+            spinMarkObject.transform.SetParent(spin.transform, false);
+            var spinCanvas = spinMarkObject.GetComponent<Canvas>();
+            spinCanvas.renderMode = RenderMode.WorldSpace;
+            spinCanvas.worldCamera = eye;
+            var spinRect = (RectTransform)spinMarkObject.transform;
+            spinRect.sizeDelta = Vector2.one * (SpreadPanel.HandleMarkSize * 1000f);
+            spinRect.localScale = Vector3.one * 0.001f;
+            spinRect.localPosition = new Vector3(0f, 0f, -.001f);
+            var ring = new GameObject("Ring", typeof(RectTransform)).AddComponent<SpinHandleGraphic>();
+            ring.rectTransform.SetParent(spinRect, false);
+            Stretch(ring);
+            ring.color = HoloStyle.Alpha(accent, .9f);
+            ring.raycastTarget = false;
+
             QuickActionsAPI.AddPokeCanvasInteraction(canvasObject);
             QuickActionsAPI.AddRayCanvasInteraction(canvasObject);
 
@@ -321,6 +344,7 @@ namespace SpatialTrading.Editor
             panel.Configure(id, null, content, surface, canvasObject.GetComponent<CanvasGroup>(), root.GetComponent<BoxCollider>(),
                 grabBar, root.GetComponent<Grabbable>(), handle.transform, handleCollider, handle.GetComponent<Grabbable>(),
                 markObject.GetComponent<CanvasGroup>(), bar);
+            panel.ConfigureSpin(spin.transform, spinCollider, spin.GetComponent<Grabbable>(), spinMarkObject.GetComponent<CanvasGroup>());
             panel.ApplySize(rect);
             return panel;
         }
@@ -568,6 +592,9 @@ namespace SpatialTrading.Editor
                     throw new BuildFailedException("Missing standard grab setup on " + panel.name);
                 if (panel.Handle.GetComponent<Grabbable>() == null || panel.Handle.GetComponent<GrabFreeTransformer>() == null)
                     throw new BuildFailedException("Missing resize handle grab on " + panel.name);
+                if (panel.SpinHandle == null || panel.SpinHandle.GetComponent<Grabbable>() == null ||
+                    panel.SpinHandle.GetComponent<GrabFreeTransformer>() == null)
+                    throw new BuildFailedException("Missing spin handle grab on " + panel.name);
             }
             ValidateTargets(panels);
             if (Object.FindObjectsByType<PointableCanvasModule>(FindObjectsInactive.Include, FindObjectsSortMode.None).Length != 1)
@@ -669,6 +696,16 @@ namespace SpatialTrading.Editor
                 var corner = new Vector3(size.x * .5f, -size.y * .5f);
                 if (Vector2.Distance(panel.Handle.localPosition, corner) > 1e-5f)
                     throw new BuildFailedException(panel.name + " resize handle is not on the bottom-right corner.");
+                var spinHit = panel.SpinHandle.GetComponent<BoxCollider>();
+                if (spinHit == null || Mathf.Abs(spinHit.size.x - SpreadPanel.HandleHitSize) > 1e-5f || Mathf.Abs(spinHit.size.y - SpreadPanel.HandleHitSize) > 1e-5f ||
+                    spinHit.center != Vector3.zero)
+                    throw new BuildFailedException(panel.name + " spin handle must grab a 55 mm square centred on the handle.");
+                var spinWant = new Vector3(0f, size.y * .5f + SpreadPanel.SpinHandleAboveMm * .001f, -.004f);
+                if (Vector3.Distance(panel.SpinHandle.localPosition, spinWant) > 1e-5f)
+                    throw new BuildFailedException(panel.name + " spin handle is not 40 mm above the top edge centre.");
+                var spinBottom = panel.SpinHandle.localPosition.y - SpreadPanel.HandleHitSize * .5f;
+                if (spinBottom <= size.y * .5f + HoloStyle.GrabStripOverhangMm * .001f)
+                    throw new BuildFailedException(panel.name + " spin handle grab square overlaps the ray-grab strip.");
                 var strip = panel.GetComponentsInChildren<BoxCollider>(true).FirstOrDefault(c => c.name == "Grab bar");
                 var stripDepth = (HoloStyle.GrabStripDepthMm + HoloStyle.GrabStripOverhangMm) * .001f;
                 if (strip == null || Mathf.Abs(strip.size.x - HoloStyle.GrabStripWidthMm(size.x * 1000f) * .001f) > 1e-5f ||
