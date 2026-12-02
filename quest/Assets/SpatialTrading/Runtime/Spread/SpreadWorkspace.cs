@@ -17,8 +17,9 @@ namespace SpatialTrading.Spread
     /// The trader spread: owns the <see cref="SpreadLayout"/>, pins the workspace origin to the head position and yaw,
     /// routes the selected instrument (picked in 관심종목) into the chart, order book, news and the <see cref="OrderTicket"/>,
     /// and redraws the panels from <see cref="MarketDataSession"/>. Eye plane: 1.10 m ahead at head height, 50 mm cells.
-    /// Hand plane: 0.45 m ahead, 0.24 m below, 35 mm cells at 0.7× scale. Every panel faces the workspace forward (yaw
-    /// only). Nothing here sends an order.
+    /// Hand plane: 0.45 m ahead, 0.24 m below, 35 mm cells at 0.7× scale. Grid panels face the workspace forward (yaw
+    /// only). A released panel floats where it was let go (clamped to 0.40-3.0 m from the head) and turns to face the
+    /// wearer; its pose is kept relative to the origin, so Recenter carries it along. Nothing here sends an order.
     /// </summary>
     [DefaultExecutionOrder(100)]
     public sealed class SpreadWorkspace : MonoBehaviour
@@ -48,6 +49,8 @@ namespace SpatialTrading.Spread
         private int _newsMinute = -1;
         private Vector3 _originPosition;
         private Quaternion _originRotation = Quaternion.identity;
+        // Floating panels: workspace-relative centre and yaw relative to the origin yaw.
+        private readonly Dictionary<PanelId, (Vector3 local, float yawDeg)> _free = new Dictionary<PanelId, (Vector3 local, float yawDeg)>();
         private bool _placed;
         private XRInputSubsystem _input;
         private int _readyAfterFrame;
@@ -98,6 +101,26 @@ namespace SpatialTrading.Spread
         }
 
         public Vector3 WorldCenter(PanelRect r) => _originPosition + _originRotation * LocalCenter(r);
+
+        /// <summary>World pose of a panel: a floating one keeps its stored workspace-relative spot and yaw, a grid one sits in
+        /// its cell facing the workspace forward.</summary>
+        public void PoseFor(PanelId id, out Vector3 position, out Quaternion rotation)
+        {
+            if (_layout.IsFloating(id) && _free.TryGetValue(id, out var f))
+            {
+                position = _originPosition + _originRotation * f.local;
+                rotation = _originRotation * Quaternion.Euler(0f, f.yawDeg, 0f);
+                return;
+            }
+            position = WorldCenter(_layout[id]);
+            rotation = _originRotation;
+        }
+
+        private void PlaceAt(SpreadPanel panel, bool animate)
+        {
+            PoseFor(panel.Id, out var position, out var rotation);
+            panel.Place(_layout[panel.Id], position, rotation, animate);
+        }
 
         private static DateTimeOffset NowKst => DateTimeOffset.UtcNow.ToOffset(Kst);
 
@@ -220,7 +243,7 @@ namespace SpatialTrading.Spread
             {
                 // Dismissed or mid-flight panels keep their own motion; Restore and Reset place them again.
                 if (panel == null || _layout.IsDismissed(panel.Id) || panel.IsFlying) continue;
-                panel.Place(_layout[panel.Id], WorldCenter(_layout[panel.Id]), _originRotation, animate);
+                PlaceAt(panel, animate);
             }
         }
 
@@ -309,13 +332,18 @@ namespace SpatialTrading.Spread
 
         // ---------- layout operations ----------
 
-        /// <summary>Drops a released panel at a world point: plane by depth, then grid snap in <see cref="SpreadLayout"/>.</summary>
+        /// <summary>Drops a released panel where it is let go: it floats there, clamped to 0.40-3.0 m from the head, facing the
+        /// wearer. The plane (and so the scale) follows the distance; the grid is not involved.</summary>
         public PanelRect Drop(PanelId id, Vector3 world)
         {
-            var local = Quaternion.Inverse(_originRotation) * (world - _originPosition);
-            var plane = local.z < (EyeDistance + HandDistance) * .5f ? DomainPlane.Hand : DomainPlane.Eye;
-            var y = plane == DomainPlane.Eye ? local.y : local.y - HandHeight;
-            var rect = _layout.Drop(id, plane, local.x, y);
+            var head = _head != null ? _head.position : _originPosition;
+            var fallbackYaw = _originRotation.eulerAngles.y;
+            var (x, z) = FreePlacement.ClampDistance(head.x, head.z, world.x, world.z, fallbackYaw);
+            var plane = FreePlacement.PlaneFor(head.x, head.z, x, z);
+            var rect = _layout.Float(id, plane);
+            var yaw = FreePlacement.FacingYawDeg(head.x, head.z, x, z, fallbackYaw);
+            var local = Quaternion.Inverse(_originRotation) * (new Vector3(x, world.y, z) - _originPosition);
+            _free[id] = (local, Mathf.DeltaAngle(fallbackYaw, yaw));
             Apply(id, true);
             return rect;
         }
@@ -327,7 +355,14 @@ namespace SpatialTrading.Spread
             var top = before.Y + before.Height;
             var r = _layout.Resize(id, width, height);
             var cell = SpreadLayout.CellMetersFor(r.Plane);
-            if (r.Width != before.Width || r.Height != before.Height)
+            if (_layout.IsFloating(id) && _free.TryGetValue(id, out var f))
+            {
+                // Pin the top-left corner in the panel's own plane: the centre moves by half the size change.
+                var yawRot = Quaternion.Euler(0f, f.yawDeg, 0f);
+                f.local += yawRot * new Vector3((r.Width - before.Width) * cell * .5f, -(r.Height - before.Height) * cell * .5f, 0f);
+                _free[id] = f;
+            }
+            else if (r.Width != before.Width || r.Height != before.Height)
                 r = _layout.Drop(id, r.Plane, (before.X + r.Width * .5f) * cell, (top - r.Height * .5f) * cell);
             Apply(id, true);
             return r;
@@ -352,18 +387,19 @@ namespace SpatialTrading.Spread
         /// <summary>Throws a panel away toward its own side of the spread (API and editor use).</summary>
         public void Dismiss(PanelId id)
         {
-            var local = LocalCenter(_layout[id]);
-            Dismiss(id, _originRotation * (local.x >= 0f ? Vector3.right : Vector3.left));
+            var x = _layout.IsFloating(id) && _free.TryGetValue(id, out var f) ? f.local.x : LocalCenter(_layout[id]).x;
+            Dismiss(id, _originRotation * (x >= 0f ? Vector3.right : Vector3.left));
         }
 
         public PanelRect Restore(PanelId id)
         {
             var wasDismissed = _layout.IsDismissed(id);
             var rect = _layout.Restore(id);
+            if (wasDismissed) _free.Remove(id); // Restore only resets a dismissed panel
             var panel = Panel(id);
             if (panel != null && wasDismissed)
             {
-                panel.Place(rect, WorldCenter(rect), _originRotation, false);
+                PlaceAt(panel, false);
                 panel.Appear();
             }
             RenderPanel(id);
@@ -377,18 +413,19 @@ namespace SpatialTrading.Spread
             if (!Application.isPlaying || !_started) return;
             var dismissed = new HashSet<PanelId>(_layout.Dismissed);
             _layout.Reset();
+            _free.Clear();
             foreach (var panel in _panels)
             {
                 if (panel == null) continue;
                 if (dismissed.Contains(panel.Id) || !panel.gameObject.activeSelf)
                 {
-                    panel.Place(_layout[panel.Id], WorldCenter(_layout[panel.Id]), _originRotation, false);
+                    PlaceAt(panel, false);
                     panel.Appear();
                 }
                 else
                 {
                     panel.Settle();
-                    panel.Place(_layout[panel.Id], WorldCenter(_layout[panel.Id]), _originRotation, true);
+                    PlaceAt(panel, true);
                 }
             }
             if (_tray != null) _tray.Hide();
@@ -401,7 +438,7 @@ namespace SpatialTrading.Spread
         {
             var panel = Panel(id);
             if (panel != null && !_layout.IsDismissed(id))
-                panel.Place(_layout[id], WorldCenter(_layout[id]), _originRotation, animate);
+                PlaceAt(panel, animate);
             RenderPanel(id);
             LayoutChanged?.Invoke();
         }

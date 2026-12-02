@@ -270,7 +270,15 @@ namespace SpatialTrading.Spread
             if (_workspace == null) return;
             if (_moving)
             {
-                transform.rotation = _workspace.Rotation; // flat and front-facing even mid-grab
+                // Flat and turned toward the wearer even mid-grab, so the release pose is what the hand sees.
+                var head = _workspace.Head;
+                if (head != null)
+                {
+                    var p = transform.position;
+                    var hp = head.position;
+                    transform.rotation = Quaternion.Euler(0f, FreePlacement.FacingYawDeg(hp.x, hp.z, p.x, p.z, _workspace.Rotation.eulerAngles.y), 0f);
+                }
+                else transform.rotation = _workspace.Rotation;
                 Sample();
             }
             if (_resizing)
