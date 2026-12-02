@@ -274,11 +274,11 @@ namespace SpatialTrading.Editor
             content.Configure(_font); // fixed children are saved with the scene, so Validate can measure them
 
             var accent = id == PanelId.Order ? HoloStyle.Amber : HoloStyle.Cyan;
-            var bar = Card(surface, "Grab bar", HoloStyle.Alpha(accent, .55f), Color.clear, 0f, 2.5f);
+            var bar = Card(surface, "Grab bar", HoloStyle.Alpha(accent, HoloStyle.GrabMarkAlpha), Color.clear, 0f, 3f);
             var barRect = bar.rectTransform;
             barRect.anchorMin = barRect.anchorMax = barRect.pivot = new Vector2(.5f, 1f);
             barRect.anchoredPosition = new Vector2(0f, -3f);
-            barRect.sizeDelta = new Vector2(90f, 5f);
+            bar.raycastTarget = false; // the strip collider takes the ray; the bar only shows where it is
 
             root.AddComponent<BoxCollider>();
             var body = root.AddComponent<Rigidbody>();
@@ -320,7 +320,7 @@ namespace SpatialTrading.Editor
             var panel = root.AddComponent<SpreadPanel>();
             panel.Configure(id, null, content, surface, canvasObject.GetComponent<CanvasGroup>(), root.GetComponent<BoxCollider>(),
                 grabBar, root.GetComponent<Grabbable>(), handle.transform, handleCollider, handle.GetComponent<Grabbable>(),
-                markObject.GetComponent<CanvasGroup>());
+                markObject.GetComponent<CanvasGroup>(), bar);
             panel.ApplySize(rect);
             return panel;
         }

@@ -5,6 +5,7 @@ using Oculus.Interaction;
 using SpatialTrading.Components;
 using SpatialTrading.Domain;
 using UnityEngine;
+using UnityEngine.UI;
 
 namespace SpatialTrading.Spread
 {
@@ -46,6 +47,7 @@ namespace SpatialTrading.Spread
         [SerializeField] private BoxCollider _handleCollider;
         [SerializeField] private Grabbable _handleGrabbable;
         [SerializeField] private CanvasGroup _handleFade;
+        [SerializeField] private Graphic _grabMark;
 
         private readonly FlickDetector _flick = new FlickDetector();
         private readonly List<(float t, Vector3 p)> _trail = new List<(float, Vector3)>();
@@ -77,8 +79,9 @@ namespace SpatialTrading.Spread
 
         public void Configure(PanelId id, SpreadWorkspace workspace, HoloPanel content, RectTransform surface, CanvasGroup fade,
             BoxCollider body, BoxCollider grabBar, Grabbable grabbable, Transform handle, BoxCollider handleCollider,
-            Grabbable handleGrabbable, CanvasGroup handleFade)
+            Grabbable handleGrabbable, CanvasGroup handleFade, Graphic grabMark)
         {
+            _grabMark = grabMark;
             _id = id; _workspace = workspace; _content = content; _surface = surface; _fade = fade; _body = body;
             _grabBar = grabBar; _grabbable = grabbable; _handle = handle; _handleCollider = handleCollider;
             _handleGrabbable = handleGrabbable; _handleFade = handleFade;
@@ -111,6 +114,9 @@ namespace SpatialTrading.Spread
                 _grabBar.size = new Vector3(HoloStyle.GrabStripWidthMm(size.x) * .001f, depth, .012f);
                 _grabBar.center = new Vector3(0f, h * .5f + HoloStyle.GrabStripOverhangMm * .001f - depth * .5f, -.006f);
             }
+            if (_grabMark != null)
+                _grabMark.rectTransform.sizeDelta =
+                    new Vector2(HoloStyle.GrabMarkWidthMm(HoloStyle.GrabStripWidthMm(size.x)), HoloStyle.GrabMarkHeightMm);
             if (_handle != null && !_resizing) ResetHandle();
         }
 
@@ -157,10 +163,23 @@ namespace SpatialTrading.Spread
         {
             switch (e.Type)
             {
+                case PointerEventType.Hover: _hovers++; SetGrabMarkLit(); break;
+                case PointerEventType.Unhover: _hovers = Mathf.Max(0, _hovers - 1); SetGrabMarkLit(); break;
                 case PointerEventType.Select: BeginMove(); break;
                 case PointerEventType.Unselect: EndMove(); break;
                 case PointerEventType.Cancel: EndMove(false); break;
             }
+        }
+
+        /// <summary>Hovering pointers on the body grabbable (ray on the strip, or a hand near the panel).</summary>
+        private int _hovers;
+
+        private void SetGrabMarkLit()
+        {
+            if (_grabMark == null) return;
+            var c = _grabMark.color;
+            c.a = _hovers > 0 || _moving ? HoloStyle.GrabMarkHoverAlpha : HoloStyle.GrabMarkAlpha;
+            _grabMark.color = c;
         }
 
         private void OnHandlePointer(PointerEvent e)
@@ -180,6 +199,7 @@ namespace SpatialTrading.Spread
             if (_moving || _flying || _workspace == null) return false;
             if (_effect != null) Settle();
             _moving = true;
+            SetGrabMarkLit();
             _snapStart = -1f;
             _trail.Clear();
             var p = transform.position;
@@ -195,6 +215,7 @@ namespace SpatialTrading.Spread
             if (!_moving) return;
             Sample();
             _moving = false;
+            SetGrabMarkLit();
             var t = Time.unscaledTime;
             if (allowFlick && _flick.ReleaseIsFlick(t)) Dismissed?.Invoke(this, ThrowDirection(t));
             else _workspace.Drop(_id, transform.position);
