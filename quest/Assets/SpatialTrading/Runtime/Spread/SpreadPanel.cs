@@ -55,6 +55,7 @@ namespace SpatialTrading.Spread
         [SerializeField] private BoxCollider _spinCollider;
         [SerializeField] private Grabbable _spinGrabbable;
         [SerializeField] private CanvasGroup _spinFade;
+        [SerializeField] private bool _spinBelow;
 
         private readonly FlickDetector _flick = new FlickDetector();
         private readonly List<(float t, Vector3 p)> _trail = new List<(float, Vector3)>();
@@ -104,9 +105,9 @@ namespace SpatialTrading.Spread
 
         /// <summary>Wires the top spin handle. Separate from <see cref="Configure"/>: a scene built before it has none, and
         /// everything here skips a null handle.</summary>
-        public void ConfigureSpin(Transform handle, BoxCollider collider, Grabbable grabbable, CanvasGroup fade)
+        public void ConfigureSpin(Transform handle, BoxCollider collider, Grabbable grabbable, CanvasGroup fade, bool below)
         {
-            _spinHandle = handle; _spinCollider = collider; _spinGrabbable = grabbable; _spinFade = fade;
+            _spinHandle = handle; _spinCollider = collider; _spinGrabbable = grabbable; _spinFade = fade; _spinBelow = below;
         }
 
         public void Bind(SpreadWorkspace workspace) => _workspace = workspace;
@@ -172,6 +173,7 @@ namespace SpatialTrading.Spread
             if (_grabbable != null) _grabbable.WhenPointerEventRaised += OnBodyPointer;
             if (_handleGrabbable != null) _handleGrabbable.WhenPointerEventRaised += OnHandlePointer;
             if (_spinGrabbable != null) _spinGrabbable.WhenPointerEventRaised += OnSpinPointer;
+            SetSpinLit();
         }
 
         private void OnDisable()
@@ -275,10 +277,12 @@ namespace SpatialTrading.Spread
             if (_spinHandle != null) ResetSpinHandle();
         }
 
+        private float SpinHandleY(float h) => (_spinBelow ? -1f : 1f) * (h * .5f + SpinHandleAboveMm * 0.001f);
+
         private void ResetSpinHandle()
         {
             var h = HoloStyle.SizeFor(_rect).y * 0.001f;
-            _spinHandle.localPosition = new Vector3(0f, h * .5f + SpinHandleAboveMm * 0.001f, -.004f);
+            _spinHandle.localPosition = new Vector3(0f, SpinHandleY(h), -.004f);
             _spinHandle.localRotation = Quaternion.identity;
             _spinHandle.localScale = Vector3.one;
         }

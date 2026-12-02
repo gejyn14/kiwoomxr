@@ -314,6 +314,7 @@ namespace SpatialTrading.Editor
             triangle.color = HoloStyle.Alpha(accent, .9f);
             triangle.raycastTarget = false;
 
+            var spinBelow = SpinSquareHitsOthers(id, rect, false);
             var spin = new GameObject("Spin handle");
             spin.transform.SetParent(root.transform, false);
             var spinCollider = spin.AddComponent<BoxCollider>();
@@ -331,6 +332,7 @@ namespace SpatialTrading.Editor
             spinRect.sizeDelta = Vector2.one * (SpreadPanel.HandleMarkSize * 1000f);
             spinRect.localScale = Vector3.one * 0.001f;
             spinRect.localPosition = new Vector3(0f, 0f, -.001f);
+            spinMarkObject.GetComponent<CanvasGroup>().alpha = HoloStyle.GrabMarkAlpha;
             var ring = new GameObject("Ring", typeof(RectTransform)).AddComponent<SpinHandleGraphic>();
             ring.rectTransform.SetParent(spinRect, false);
             Stretch(ring);
@@ -344,9 +346,32 @@ namespace SpatialTrading.Editor
             panel.Configure(id, null, content, surface, canvasObject.GetComponent<CanvasGroup>(), root.GetComponent<BoxCollider>(),
                 grabBar, root.GetComponent<Grabbable>(), handle.transform, handleCollider, handle.GetComponent<Grabbable>(),
                 markObject.GetComponent<CanvasGroup>(), bar);
-            panel.ConfigureSpin(spin.transform, spinCollider, spin.GetComponent<Grabbable>(), spinMarkObject.GetComponent<CanvasGroup>());
+            panel.ConfigureSpin(spin.transform, spinCollider, spin.GetComponent<Grabbable>(), spinMarkObject.GetComponent<CanvasGroup>(), spinBelow);
             panel.ApplySize(rect);
             return panel;
+        }
+
+        /// <summary>Whether the 55 mm spin grab square of a default eye-plane panel, above (or, with <paramref name="below"/>,
+        /// below) it, overlaps another default eye-plane panel or the dock. Workspace metres.</summary>
+        private static bool SpinSquareHitsOthers(PanelId id, PanelRect rect, bool below)
+        {
+            if (rect.Plane != SpatialTrading.Domain.Plane.Eye) return false;
+            var cell = SpreadLayout.CellMetersFor(rect.Plane);
+            var centre = SpreadWorkspace.LocalCenter(rect);
+            var h = HoloStyle.SizeFor(rect).y * .001f;
+            var y = centre.y + (below ? -1f : 1f) * (h * .5f + SpreadPanel.SpinHandleAboveMm * .001f);
+            var half = SpreadPanel.HandleHitSize * .5f;
+            float x0 = centre.x - half, x1 = centre.x + half, y0 = y - half, y1 = y + half;
+            foreach (var other in SpreadLayout.TraderDefault())
+            {
+                if (other.Key == id || other.Value.Plane != SpatialTrading.Domain.Plane.Eye) continue;
+                var o = other.Value;
+                if (x0 < (o.X + o.Width) * cell && x1 > o.X * cell && y0 < (o.Y + o.Height) * cell && y1 > o.Y * cell) return true;
+            }
+            var top = SpreadDock.LocalTopLeft;
+            var dockRight = top.x + SpreadLayout.DockWidthMm(Enum.GetValues(typeof(PanelId)).Length) * .001f;
+            var dockBottom = top.y - SpreadDock.HeightMm * .001f;
+            return x0 < dockRight && x1 > top.x && y0 < top.y && y1 > dockBottom;
         }
 
         /// <summary>One-point grab, kinematic, no throw; rotation X and Z locked (pitch and roll stay 0), scale fixed.</summary>
@@ -700,11 +725,20 @@ namespace SpatialTrading.Editor
                 if (spinHit == null || Mathf.Abs(spinHit.size.x - SpreadPanel.HandleHitSize) > 1e-5f || Mathf.Abs(spinHit.size.y - SpreadPanel.HandleHitSize) > 1e-5f ||
                     spinHit.center != Vector3.zero)
                     throw new BuildFailedException(panel.name + " spin handle must grab a 55 mm square centred on the handle.");
-                var spinWant = new Vector3(0f, size.y * .5f + SpreadPanel.SpinHandleAboveMm * .001f, -.004f);
+                var spinSign = panel.SpinHandle.localPosition.y < 0f ? -1f : 1f;
+                var spinWant = new Vector3(0f, spinSign * (size.y * .5f + SpreadPanel.SpinHandleAboveMm * .001f), -.004f);
                 if (Vector3.Distance(panel.SpinHandle.localPosition, spinWant) > 1e-5f)
-                    throw new BuildFailedException(panel.name + " spin handle is not 40 mm above the top edge centre.");
-                var spinBottom = panel.SpinHandle.localPosition.y - SpreadPanel.HandleHitSize * .5f;
-                if (spinBottom <= size.y * .5f + HoloStyle.GrabStripOverhangMm * .001f)
+                    throw new BuildFailedException(panel.name + " spin handle is not 40 mm beyond its top (or bottom) edge centre.");
+                if ((spinSign < 0f) != SpinSquareHitsOthers(panel.Id, defaults[panel.Id], false))
+                    throw new BuildFailedException(panel.name + " spin handle is on the wrong side for its default neighbours.");
+                if (Mathf.Abs(spinHit.size.z - .02f) > 1e-5f)
+                    throw new BuildFailedException(panel.name + " spin handle collider depth must be 0.02.");
+                if (defaults[panel.Id].Plane == SpatialTrading.Domain.Plane.Eye && SpinSquareHitsOthers(panel.Id, defaults[panel.Id], spinSign < 0f))
+                    throw new BuildFailedException(panel.name + " spin handle grab square overlaps another default panel or the dock.");
+                var spinMark = panel.SpinHandle.Find("Spin mark");
+                if (spinMark == null || spinMark.GetComponent<Canvas>() == null || spinMark.GetComponentInChildren<SpinHandleGraphic>(true) == null)
+                    throw new BuildFailedException(panel.name + " has no spin mark canvas with a SpinHandleGraphic.");
+                if (spinSign > 0f && panel.SpinHandle.localPosition.y - SpreadPanel.HandleHitSize * .5f <= size.y * .5f + HoloStyle.GrabStripOverhangMm * .001f)
                     throw new BuildFailedException(panel.name + " spin handle grab square overlaps the ray-grab strip.");
                 var strip = panel.GetComponentsInChildren<BoxCollider>(true).FirstOrDefault(c => c.name == "Grab bar");
                 var stripDepth = (HoloStyle.GrabStripDepthMm + HoloStyle.GrabStripOverhangMm) * .001f;
