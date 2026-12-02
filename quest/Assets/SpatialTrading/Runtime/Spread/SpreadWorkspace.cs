@@ -50,7 +50,8 @@ namespace SpatialTrading.Spread
         private Vector3 _originPosition;
         private Quaternion _originRotation = Quaternion.identity;
         // Floating panels: workspace-relative centre and yaw relative to the origin yaw.
-        private readonly Dictionary<PanelId, (Vector3 local, float yawDeg)> _free = new Dictionary<PanelId, (Vector3 local, float yawDeg)>();
+        private readonly Dictionary<PanelId, (Vector3 local, float yawDeg, float pitchDeg, bool spun)> _free =
+            new Dictionary<PanelId, (Vector3 local, float yawDeg, float pitchDeg, bool spun)>();
         private bool _placed;
         private XRInputSubsystem _input;
         private int _readyAfterFrame;
@@ -59,7 +60,7 @@ namespace SpatialTrading.Spread
         private int _stillFrames;
         private bool _started;
 
-        private enum MouseDrag { None, Move, Resize, Icon }
+        private enum MouseDrag { None, Move, Resize, Spin, Icon }
         private MouseDrag _drag;
         private SpreadPanel _dragPanel;
         private int _dragIcon = -1;
@@ -102,14 +103,17 @@ namespace SpatialTrading.Spread
 
         public Vector3 WorldCenter(PanelRect r) => _originPosition + _originRotation * LocalCenter(r);
 
-        /// <summary>World pose of a panel: a floating one keeps its stored workspace-relative spot and yaw, a grid one sits in
+        /// <summary>True when the panel was turned by hand (spin handle): it keeps that yaw, flat, wherever it is moved.</summary>
+        public bool IsSpun(PanelId id) => _layout.IsFloating(id) && _free.TryGetValue(id, out var f) && f.spun;
+
+        /// <summary>World pose of a panel: a floating one keeps its stored workspace-relative spot, yaw and pitch, a grid one sits in
         /// its cell facing the workspace forward.</summary>
         public void PoseFor(PanelId id, out Vector3 position, out Quaternion rotation)
         {
             if (_layout.IsFloating(id) && _free.TryGetValue(id, out var f))
             {
                 position = _originPosition + _originRotation * f.local;
-                rotation = _originRotation * Quaternion.Euler(0f, f.yawDeg, 0f);
+                rotation = _originRotation * Quaternion.Euler(f.pitchDeg, f.yawDeg, 0f);
                 return;
             }
             position = WorldCenter(_layout[id]);
@@ -334,7 +338,8 @@ namespace SpatialTrading.Spread
         // ---------- layout operations ----------
 
         /// <summary>Drops a released panel where it is let go: it floats there, clamped to 0.40-3.0 m from the head, facing the
-        /// wearer. The plane (and so the scale) follows the distance; the grid is not involved.</summary>
+        /// wearer and tilted toward the eyes (a panel the wearer turned by hand keeps its yaw, flat). The plane (and so the scale)
+        /// follows the distance; the grid is not involved.</summary>
         public PanelRect Drop(PanelId id, Vector3 world)
         {
             var head = _head != null ? _head.position : _originPosition;
@@ -342,11 +347,30 @@ namespace SpatialTrading.Spread
             var (x, z) = FreePlacement.ClampDistance(head.x, head.z, world.x, world.z, fallbackYaw);
             var plane = FreePlacement.PlaneFor(head.x, head.z, x, z);
             var rect = _layout.Float(id, plane);
-            var yaw = FreePlacement.FacingYawDeg(head.x, head.z, x, z, fallbackYaw);
             var local = Quaternion.Inverse(_originRotation) * (new Vector3(x, world.y, z) - _originPosition);
-            _free[id] = (local, Mathf.DeltaAngle(fallbackYaw, yaw));
+            if (_free.TryGetValue(id, out var old) && old.spun)
+                _free[id] = (local, old.yawDeg, 0f, true);
+            else
+            {
+                var yaw = FreePlacement.FacingYawDeg(head.x, head.z, x, z, fallbackYaw);
+                var horizontal = Mathf.Sqrt((x - head.x) * (x - head.x) + (z - head.z) * (z - head.z));
+                var pitch = FreePlacement.TiltDeg(head.y, world.y, horizontal);
+                _free[id] = (local, Mathf.DeltaAngle(fallbackYaw, yaw), pitch, false);
+            }
             Apply(id, true);
             return rect;
+        }
+
+        /// <summary>The spin handle was released: the panel stays where it is, floating, turned to this world yaw, flat, and
+        /// remembers that it was turned by hand.</summary>
+        public void SetSpin(PanelId id, float worldYawDeg)
+        {
+            var panel = Panel(id);
+            if (panel == null || _layout.IsDismissed(id)) return;
+            _layout.Float(id, _layout[id].Plane);
+            var local = Quaternion.Inverse(_originRotation) * (panel.transform.position - _originPosition);
+            _free[id] = (local, Mathf.DeltaAngle(_originRotation.eulerAngles.y, worldYawDeg), 0f, true);
+            Apply(id, true);
         }
 
         /// <summary>Whole-cell resize from the bottom-right handle; keeps the top-left corner (a grid panel when that spot is free; a floating panel always).</summary>
@@ -359,7 +383,7 @@ namespace SpatialTrading.Spread
             if (_layout.IsFloating(id) && _free.TryGetValue(id, out var f))
             {
                 // Pin the top-left corner in the panel's own plane: the centre moves by half the size change.
-                var yawRot = Quaternion.Euler(0f, f.yawDeg, 0f);
+                var yawRot = Quaternion.Euler(f.pitchDeg, f.yawDeg, 0f);
                 f.local += yawRot * new Vector3((r.Width - before.Width) * cell * .5f, -(r.Height - before.Height) * cell * .5f, 0f);
                 _free[id] = f;
             }
@@ -583,12 +607,17 @@ namespace SpatialTrading.Spread
                 _pressAt = at;
                 _pressPoint = hit.point;
                 var panel = hit.collider.GetComponentInParent<SpreadPanel>();
-                if (panel != null && !panel.IsFlying && !panel.IsHandle(hit.collider) && panel.Content != null && panel.Content.IsCloseAt(hit.point))
+                if (panel != null && !panel.IsFlying && !panel.IsHandle(hit.collider) && !panel.IsSpinHandle(hit.collider) && panel.Content != null && panel.Content.IsCloseAt(hit.point))
                 {
                     panel.Content.CloseButton.onClick.Invoke(); // the button's own path: tick, then dismiss
                     return;
                 }
-                if (panel != null && panel.IsHandle(hit.collider))
+                if (panel != null && panel.IsSpinHandle(hit.collider))
+                {
+                    if (!panel.BeginSpin()) return;
+                    _drag = MouseDrag.Spin; _dragPanel = panel; _dragTarget = panel.SpinHandle;
+                }
+                else if (panel != null && panel.IsHandle(hit.collider))
                 {
                     if (!panel.BeginResize()) return; // mid-flight: nothing to drag
                     _drag = MouseDrag.Resize; _dragPanel = panel; _dragTarget = panel.Handle;
@@ -627,6 +656,7 @@ namespace SpatialTrading.Spread
                     break;
                 }
                 case MouseDrag.Resize: _dragPanel.EndResize(); break;
+                case MouseDrag.Spin: _dragPanel.EndSpin(); break;
                 case MouseDrag.Icon: _tray.EndIconDrag(_dragIcon); break;
             }
             _drag = MouseDrag.None; _dragPanel = null; _dragTarget = null; _dragIcon = -1;

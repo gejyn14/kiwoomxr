@@ -14,7 +14,8 @@ namespace SpatialTrading.Spread
     /// and on release either raises <see cref="Dismissed"/> (a flick) or hands the drop point to the workspace, then
     /// eases into its placed pose. The bottom-right corner handle (its own Grabbable) resizes in whole cells: its
     /// transform and 55 mm grab square sit on the panel corner, the 34 mm triangle mark just inside it.
-    /// Rotation is yaw only (the workspace's for grid panels, facing the wearer for floating ones), pitch and roll 0. Scale is the plane's
+    /// Rotation: grid panels take the workspace's yaw, flat. A floating panel faces the wearer and tilts toward the eyes
+    /// (pitch, clamped), unless its top handle turned it by hand: then it keeps that yaw, flat. Roll is always 0. Scale is the plane's
     /// (<see cref="SpreadLayout.ScaleFor"/>: eye 1, hand 0.7); the canvas keeps 50 mm cells in its own units.
     /// </summary>
     [DisallowMultipleComponent]
@@ -30,6 +31,8 @@ namespace SpatialTrading.Spread
         /// <summary>The handle's grab collider edge in metres (panel space), centred on the panel corner: about 2.9° at
         /// 1.10 m. Its inner quarter is <see cref="HoloStyle.HandleClearMm"/> square, which no button may reach into.</summary>
         public const float HandleHitSize = 0.055f;
+        /// <summary>The spin handle sits this far above the panel's top edge, centred (millimetres, panel space).</summary>
+        public const float SpinHandleAboveMm = 40f;
         private const float BodyDepth = 0.02f;
         /// <summary>A flying panel moves this far toward the viewer (−z) and draws above its neighbours.</summary>
         public const float FlyLift = 0.03f;
@@ -48,6 +51,10 @@ namespace SpatialTrading.Spread
         [SerializeField] private Grabbable _handleGrabbable;
         [SerializeField] private CanvasGroup _handleFade;
         [SerializeField] private Graphic _grabMark;
+        [SerializeField] private Transform _spinHandle;
+        [SerializeField] private BoxCollider _spinCollider;
+        [SerializeField] private Grabbable _spinGrabbable;
+        [SerializeField] private CanvasGroup _spinFade;
 
         private readonly FlickDetector _flick = new FlickDetector();
         private readonly List<(float t, Vector3 p)> _trail = new List<(float, Vector3)>();
@@ -56,7 +63,10 @@ namespace SpatialTrading.Spread
         public const float StillReleaseMeters = 0.03f;
         private Vector3 _grabStart;
         private PanelRect _rect;
-        private bool _moving, _resizing;
+        private bool _moving, _resizing, _spinning;
+        private Vector3 _spinStart, _spinRight;
+        private float _spinStartYaw, _fadeAlpha = 1f;
+        private int _spinHovers;
         private Vector3 _resizeTopLeft;
         private Vector2Int _lastRequested;
         private Vector3 _snapFrom, _snapTo;
@@ -76,7 +86,8 @@ namespace SpatialTrading.Spread
         public HoloPanel Content => _content;
         public PanelRect Rect => _rect;
         public Transform Handle => _handle;
-        public bool IsHeld => _moving || _resizing;
+        public Transform SpinHandle => _spinHandle;
+        public bool IsHeld => _moving || _resizing || _spinning;
         public bool IsAnimating => _effect != null || _snapStart >= 0f;
         /// <summary>Mid dismiss flight: not grabbable, not re-laid out.</summary>
         public bool IsFlying => _flying;
@@ -91,9 +102,18 @@ namespace SpatialTrading.Spread
             _handleGrabbable = handleGrabbable; _handleFade = handleFade;
         }
 
+        /// <summary>Wires the top spin handle. Separate from <see cref="Configure"/>: a scene built before it has none, and
+        /// everything here skips a null handle.</summary>
+        public void ConfigureSpin(Transform handle, BoxCollider collider, Grabbable grabbable, CanvasGroup fade)
+        {
+            _spinHandle = handle; _spinCollider = collider; _spinGrabbable = grabbable; _spinFade = fade;
+        }
+
         public void Bind(SpreadWorkspace workspace) => _workspace = workspace;
 
         public bool IsHandle(Collider c) => c != null && c == _handleCollider;
+
+        public bool IsSpinHandle(Collider c) => c != null && c == _spinCollider;
 
         /// <summary>Sizes the surface, colliders and handle to the rect (cells × 50 mm in panel space; the plane scale
         /// applies on top). Safe in edit mode.</summary>
@@ -122,6 +142,7 @@ namespace SpatialTrading.Spread
                 _grabMark.rectTransform.sizeDelta =
                     new Vector2(HoloStyle.GrabMarkWidthMm(HoloStyle.GrabStripWidthMm(size.x)), HoloStyle.GrabMarkHeightMm);
             if (_handle != null && !_resizing) ResetHandle();
+            if (_spinHandle != null && !_spinning) ResetSpinHandle();
         }
 
         /// <summary>Places the panel at its snapped pose and plane scale; eases both there in <see cref="SnapSeconds"/>
@@ -150,13 +171,16 @@ namespace SpatialTrading.Spread
         {
             if (_grabbable != null) _grabbable.WhenPointerEventRaised += OnBodyPointer;
             if (_handleGrabbable != null) _handleGrabbable.WhenPointerEventRaised += OnHandlePointer;
+            if (_spinGrabbable != null) _spinGrabbable.WhenPointerEventRaised += OnSpinPointer;
         }
 
         private void OnDisable()
         {
             if (_grabbable != null) _grabbable.WhenPointerEventRaised -= OnBodyPointer;
             if (_handleGrabbable != null) _handleGrabbable.WhenPointerEventRaised -= OnHandlePointer;
-            _moving = _resizing = false;
+            if (_spinGrabbable != null) _spinGrabbable.WhenPointerEventRaised -= OnSpinPointer;
+            _moving = _resizing = _spinning = false;
+            _spinHovers = 0;
             _snapStart = -1f;
             if (_effect != null) StopCoroutine(_effect);
             _effect = null;
@@ -196,11 +220,65 @@ namespace SpatialTrading.Spread
             }
         }
 
+        private void OnSpinPointer(PointerEvent e)
+        {
+            switch (e.Type)
+            {
+                case PointerEventType.Hover: _spinHovers++; SetSpinLit(); break;
+                case PointerEventType.Unhover: _spinHovers = Mathf.Max(0, _spinHovers - 1); SetSpinLit(); break;
+                case PointerEventType.Select: BeginSpin(); break;
+                case PointerEventType.Unselect:
+                case PointerEventType.Cancel: EndSpin(); break;
+            }
+        }
+
+        /// <summary>Dim until a pointer hovers or holds it.</summary>
+        private void SetSpinLit()
+        {
+            if (_spinFade == null) return;
+            var lit = _spinHovers > 0 || _spinning ? HoloStyle.GrabMarkHoverAlpha : HoloStyle.GrabMarkAlpha;
+            _spinFade.alpha = lit * _fadeAlpha;
+        }
+
+        /// <summary>Starts a spin from the top handle. Refused mid move, resize or flight. The handle's start spot and the
+        /// panel's horizontal right axis are frozen, so the turn cannot feed back through the handle riding the panel.</summary>
+        public bool BeginSpin()
+        {
+            if (_spinning || _moving || _resizing || _flying || _workspace == null || _spinHandle == null) return false;
+            if (_effect != null) Settle();
+            _spinning = true;
+            _snapStart = -1f;
+            _spinStart = _spinHandle.position;
+            var right = transform.right;
+            right.y = 0f;
+            _spinRight = right.sqrMagnitude > 1e-6f ? right.normalized : Vector3.right;
+            _spinStartYaw = transform.eulerAngles.y;
+            SetSpinLit();
+            return true;
+        }
+
+        public void EndSpin()
+        {
+            if (!_spinning) return;
+            _spinning = false;
+            SetSpinLit();
+            _workspace.SetSpin(_id, transform.eulerAngles.y);
+            if (_spinHandle != null) ResetSpinHandle();
+        }
+
+        private void ResetSpinHandle()
+        {
+            var h = HoloStyle.SizeFor(_rect).y * 0.001f;
+            _spinHandle.localPosition = new Vector3(0f, h * .5f + SpinHandleAboveMm * 0.001f, -.004f);
+            _spinHandle.localRotation = Quaternion.identity;
+            _spinHandle.localScale = Vector3.one;
+        }
+
         /// <summary>Starts a move. Refused only mid-flight (the grab interactables are off then anyway); a fade-in is
         /// finished at once so the hand and the grid agree. Returns whether the move started.</summary>
         public bool BeginMove()
         {
-            if (_moving || _flying || _workspace == null) return false;
+            if (_moving || _spinning || _flying || _workspace == null) return false;
             if (_effect != null) Settle();
             _moving = true;
             SetGrabMarkLit();
@@ -230,7 +308,7 @@ namespace SpatialTrading.Spread
         /// <summary>Starts a corner-handle resize (same rules as <see cref="BeginMove"/>).</summary>
         public bool BeginResize()
         {
-            if (_resizing || _moving || _flying || _workspace == null) return false;
+            if (_resizing || _moving || _spinning || _flying || _workspace == null) return false;
             if (_effect != null) Settle();
             _resizing = true;
             _lastRequested = new Vector2Int(_rect.Width, _rect.Height);
@@ -276,16 +354,28 @@ namespace SpatialTrading.Spread
             if (_workspace == null) return;
             if (_moving)
             {
-                // Flat and turned toward the wearer even mid-grab, so the release pose is what the hand sees.
-                var head = _workspace.Head;
-                if (head != null)
+                // Turned toward the wearer and tilted toward the eyes even mid-grab, so the release pose is what the hand
+                // sees. A panel turned by hand keeps its angle.
+                if (!_workspace.IsSpun(_id))
                 {
-                    var p = transform.position;
-                    var hp = head.position;
-                    transform.rotation = Quaternion.Euler(0f, FreePlacement.FacingYawDeg(hp.x, hp.z, p.x, p.z, _workspace.Rotation.eulerAngles.y), 0f);
+                    var head = _workspace.Head;
+                    if (head != null)
+                    {
+                        var p = transform.position;
+                        var hp = head.position;
+                        var horizontal = Mathf.Sqrt((p.x - hp.x) * (p.x - hp.x) + (p.z - hp.z) * (p.z - hp.z));
+                        transform.rotation = Quaternion.Euler(FreePlacement.TiltDeg(hp.y, p.y, horizontal),
+                            FreePlacement.FacingYawDeg(hp.x, hp.z, p.x, p.z, _workspace.Rotation.eulerAngles.y), 0f);
+                    }
+                    else transform.rotation = _workspace.Rotation;
                 }
-                else transform.rotation = _workspace.Rotation;
                 Sample();
+            }
+            if (_spinning && _spinHandle != null)
+            {
+                _spinHandle.rotation = transform.rotation; // the handle rides the panel; its own turn is undone
+                var drag = Vector3.Dot(_spinHandle.position - _spinStart, _spinRight);
+                transform.rotation = Quaternion.Euler(0f, _spinStartYaw + FreePlacement.SpinDeg(drag), 0f);
             }
             if (_resizing)
             {
@@ -315,7 +405,7 @@ namespace SpatialTrading.Spread
         /// in 0.35 s with a procedural whoosh, then deactivates the panel.</summary>
         public void FlyAway(Vector3 direction)
         {
-            _moving = _resizing = false;
+            _moving = _resizing = _spinning = false;
             _snapStart = -1f;
             if (!gameObject.activeInHierarchy) return;
             if (_effect != null) StopCoroutine(_effect);
@@ -419,6 +509,8 @@ namespace SpatialTrading.Spread
         {
             if (_fade != null) _fade.alpha = a;
             if (_handleFade != null) _handleFade.alpha = a;
+            _fadeAlpha = a;
+            SetSpinLit();
         }
 
         /// <summary>0.25 s of white noise through a band-pass whose centre falls from 2.4 kHz to 300 Hz. No asset file.</summary>
