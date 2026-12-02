@@ -14,7 +14,7 @@ namespace SpatialTrading.Spread
     /// and on release either raises <see cref="Dismissed"/> (a flick) or hands the drop point to the workspace, then
     /// eases into the snapped grid position. The bottom-right corner handle (its own Grabbable) resizes in whole cells: its
     /// transform and 55 mm grab square sit on the panel corner, the 34 mm triangle mark just inside it.
-    /// Rotation is always the workspace's: yaw only, pitch and roll 0. Scale is the plane's
+    /// Rotation is yaw only (the workspace's for grid panels, facing the wearer for floating ones), pitch and roll 0. Scale is the plane's
     /// (<see cref="SpreadLayout.ScaleFor"/>: eye 1, hand 0.7); the canvas keeps 50 mm cells in its own units.
     /// </summary>
     [DisallowMultipleComponent]
@@ -283,8 +283,8 @@ namespace SpatialTrading.Spread
             }
             if (_resizing)
             {
-                _handle.rotation = _workspace.Rotation;
-                var d = Quaternion.Inverse(_workspace.Rotation) * (_handle.position - _resizeTopLeft);
+                _handle.rotation = transform.rotation; // the panel's own yaw: a floating panel faces the wearer
+                var d = Quaternion.Inverse(transform.rotation) * (_handle.position - _resizeTopLeft);
                 var cell = SpreadLayout.CellMetersFor(_rect.Plane);
                 // The handle rides on the bottom-right corner, so its offset from the top-left is the wanted size.
                 var want = new Vector2Int(Mathf.Max(1, Mathf.RoundToInt(d.x / cell)),
