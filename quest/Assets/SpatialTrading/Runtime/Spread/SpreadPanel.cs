@@ -33,6 +33,9 @@ namespace SpatialTrading.Spread
         public const float HandleHitSize = 0.055f;
         /// <summary>The spin handle sits this far above the panel's top edge, centred (millimetres, panel space).</summary>
         public const float SpinHandleAboveMm = 40f;
+        /// <summary>A spin handle moved right sits this far left of the panel's right edge (millimetres, panel space): half
+        /// the corner handle's grab square, half its own, and a 5 mm gap.</summary>
+        public const float SpinRightInsetMm = 60f;
         private const float BodyDepth = 0.02f;
         /// <summary>A flying panel moves this far toward the viewer (−z) and draws above its neighbours.</summary>
         public const float FlyLift = 0.03f;
@@ -56,6 +59,7 @@ namespace SpatialTrading.Spread
         [SerializeField] private Grabbable _spinGrabbable;
         [SerializeField] private CanvasGroup _spinFade;
         [SerializeField] private bool _spinBelow;
+        [SerializeField] private bool _spinAtRight;
 
         private readonly FlickDetector _flick = new FlickDetector();
         private readonly List<(float t, Vector3 p)> _trail = new List<(float, Vector3)>();
@@ -105,9 +109,10 @@ namespace SpatialTrading.Spread
 
         /// <summary>Wires the top spin handle. Separate from <see cref="Configure"/>: a scene built before it has none, and
         /// everything here skips a null handle.</summary>
-        public void ConfigureSpin(Transform handle, BoxCollider collider, Grabbable grabbable, CanvasGroup fade, bool below)
+        public void ConfigureSpin(Transform handle, BoxCollider collider, Grabbable grabbable, CanvasGroup fade, bool below, bool right)
         {
             _spinHandle = handle; _spinCollider = collider; _spinGrabbable = grabbable; _spinFade = fade; _spinBelow = below;
+            _spinAtRight = right;
         }
 
         public void Bind(SpreadWorkspace workspace) => _workspace = workspace;
@@ -277,12 +282,16 @@ namespace SpatialTrading.Spread
             if (_spinHandle != null) ResetSpinHandle();
         }
 
-        private float SpinHandleY(float h) => (_spinBelow ? -1f : 1f) * (h * .5f + SpinHandleAboveMm * 0.001f);
+        /// <summary>Spin handle centre in panel space (metres) for a panel <paramref name="w"/> × <paramref name="h"/> metres:
+        /// 40 mm beyond the top (or bottom) edge, centred or, with <paramref name="right"/>, clear of the corner handle.</summary>
+        public static Vector2 SpinHandleOffset(float w, float h, bool below, bool right) =>
+            new Vector2(right ? w * .5f - SpinRightInsetMm * 0.001f : 0f, (below ? -1f : 1f) * (h * .5f + SpinHandleAboveMm * 0.001f));
 
         private void ResetSpinHandle()
         {
-            var h = HoloStyle.SizeFor(_rect).y * 0.001f;
-            _spinHandle.localPosition = new Vector3(0f, SpinHandleY(h), -.004f);
+            var size = HoloStyle.SizeFor(_rect) * 0.001f;
+            var at = SpinHandleOffset(size.x, size.y, _spinBelow, _spinAtRight);
+            _spinHandle.localPosition = new Vector3(at.x, at.y, -.004f);
             _spinHandle.localRotation = Quaternion.identity;
             _spinHandle.localScale = Vector3.one;
         }

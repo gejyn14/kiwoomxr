@@ -314,7 +314,7 @@ namespace SpatialTrading.Editor
             triangle.color = HoloStyle.Alpha(accent, .9f);
             triangle.raycastTarget = false;
 
-            var spinBelow = SpinSquareHitsOthers(id, rect, false);
+            SpinSide(id, rect, out var spinBelow, out var spinRight);
             var spin = new GameObject("Spin handle");
             spin.transform.SetParent(root.transform, false);
             var spinCollider = spin.AddComponent<BoxCollider>();
@@ -346,22 +346,31 @@ namespace SpatialTrading.Editor
             panel.Configure(id, null, content, surface, canvasObject.GetComponent<CanvasGroup>(), root.GetComponent<BoxCollider>(),
                 grabBar, root.GetComponent<Grabbable>(), handle.transform, handleCollider, handle.GetComponent<Grabbable>(),
                 markObject.GetComponent<CanvasGroup>(), bar);
-            panel.ConfigureSpin(spin.transform, spinCollider, spin.GetComponent<Grabbable>(), spinMarkObject.GetComponent<CanvasGroup>(), spinBelow);
+            panel.ConfigureSpin(spin.transform, spinCollider, spin.GetComponent<Grabbable>(), spinMarkObject.GetComponent<CanvasGroup>(), spinBelow, spinRight);
             panel.ApplySize(rect);
             return panel;
         }
 
-        /// <summary>Whether the 55 mm spin grab square of a default eye-plane panel, above (or, with <paramref name="below"/>,
-        /// below) it, overlaps another default eye-plane panel or the dock. Workspace metres.</summary>
-        private static bool SpinSquareHitsOthers(PanelId id, PanelRect rect, bool below)
+        /// <summary>Where a panel's spin handle goes: above, centred; below, centred, when that square hits a neighbour;
+        /// below and right when both do (Balance: Chart above, the full dock below-left).</summary>
+        private static void SpinSide(PanelId id, PanelRect rect, out bool below, out bool right)
+        {
+            below = SpinSquareHitsOthers(id, rect, false, false);
+            right = below && SpinSquareHitsOthers(id, rect, true, false);
+        }
+
+        /// <summary>Whether the 55 mm spin grab square of a default eye-plane panel, at the given side, overlaps another
+        /// default eye-plane panel or the dock (at its widest). Workspace metres.</summary>
+        private static bool SpinSquareHitsOthers(PanelId id, PanelRect rect, bool below, bool right)
         {
             if (rect.Plane != SpatialTrading.Domain.Plane.Eye) return false;
             var cell = SpreadLayout.CellMetersFor(rect.Plane);
             var centre = SpreadWorkspace.LocalCenter(rect);
-            var h = HoloStyle.SizeFor(rect).y * .001f;
-            var y = centre.y + (below ? -1f : 1f) * (h * .5f + SpreadPanel.SpinHandleAboveMm * .001f);
+            var size = HoloStyle.SizeFor(rect) * .001f;
+            var at = SpreadPanel.SpinHandleOffset(size.x, size.y, below, right);
+            float x = centre.x + at.x, y = centre.y + at.y;
             var half = SpreadPanel.HandleHitSize * .5f;
-            float x0 = centre.x - half, x1 = centre.x + half, y0 = y - half, y1 = y + half;
+            float x0 = x - half, x1 = x + half, y0 = y - half, y1 = y + half;
             var layout = SpreadLayout.TraderDefault();
             foreach (PanelId otherId in Enum.GetValues(typeof(PanelId)))
             {
@@ -727,14 +736,19 @@ namespace SpatialTrading.Editor
                     spinHit.center != Vector3.zero)
                     throw new BuildFailedException(panel.name + " spin handle must grab a 55 mm square centred on the handle.");
                 var spinSign = panel.SpinHandle.localPosition.y < 0f ? -1f : 1f;
-                var spinWant = new Vector3(0f, spinSign * (size.y * .5f + SpreadPanel.SpinHandleAboveMm * .001f), -.004f);
-                if (Vector3.Distance(panel.SpinHandle.localPosition, spinWant) > 1e-5f)
-                    throw new BuildFailedException(panel.name + " spin handle is not 40 mm beyond its top (or bottom) edge centre.");
-                if ((spinSign < 0f) != SpinSquareHitsOthers(panel.Id, defaults[panel.Id], false))
+                var spinRight = panel.SpinHandle.localPosition.x > 1e-5f;
+                SpinSide(panel.Id, defaults[panel.Id], out var wantBelow, out var wantRight);
+                if ((spinSign < 0f) != wantBelow || spinRight != wantRight)
                     throw new BuildFailedException(panel.name + " spin handle is on the wrong side for its default neighbours.");
+                var spinAt = SpreadPanel.SpinHandleOffset(size.x, size.y, wantBelow, wantRight);
+                if (Vector3.Distance(panel.SpinHandle.localPosition, new Vector3(spinAt.x, spinAt.y, -.004f)) > 1e-5f)
+                    throw new BuildFailedException(panel.name + " spin handle is not 40 mm beyond its top (or bottom) edge.");
+                if (Mathf.Abs(panel.SpinHandle.localPosition.x - size.x * .5f) < SpreadPanel.HandleHitSize &&
+                    Mathf.Abs(panel.SpinHandle.localPosition.y + size.y * .5f) < SpreadPanel.HandleHitSize)
+                    throw new BuildFailedException(panel.name + " spin handle grab square overlaps the corner handle.");
                 if (Mathf.Abs(spinHit.size.z - .02f) > 1e-5f)
                     throw new BuildFailedException(panel.name + " spin handle collider depth must be 0.02.");
-                if (defaults[panel.Id].Plane == SpatialTrading.Domain.Plane.Eye && SpinSquareHitsOthers(panel.Id, defaults[panel.Id], spinSign < 0f))
+                if (defaults[panel.Id].Plane == SpatialTrading.Domain.Plane.Eye && SpinSquareHitsOthers(panel.Id, defaults[panel.Id], wantBelow, wantRight))
                     throw new BuildFailedException(panel.name + " spin handle grab square overlaps another default panel or the dock.");
                 var spinMark = panel.SpinHandle.Find("Spin mark");
                 if (spinMark == null || spinMark.GetComponent<Canvas>() == null || spinMark.GetComponentInChildren<SpinHandleGraphic>(true) == null)
