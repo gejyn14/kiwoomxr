@@ -362,10 +362,11 @@ namespace SpatialTrading.Editor
             var y = centre.y + (below ? -1f : 1f) * (h * .5f + SpreadPanel.SpinHandleAboveMm * .001f);
             var half = SpreadPanel.HandleHitSize * .5f;
             float x0 = centre.x - half, x1 = centre.x + half, y0 = y - half, y1 = y + half;
-            foreach (var other in SpreadLayout.TraderDefault())
+            var layout = SpreadLayout.TraderDefault();
+            foreach (PanelId otherId in Enum.GetValues(typeof(PanelId)))
             {
-                if (other.Key == id || other.Value.Plane != SpatialTrading.Domain.Plane.Eye) continue;
-                var o = other.Value;
+                var o = layout[otherId];
+                if (otherId == id || o.Plane != SpatialTrading.Domain.Plane.Eye) continue;
                 if (x0 < (o.X + o.Width) * cell && x1 > o.X * cell && y0 < (o.Y + o.Height) * cell && y1 > o.Y * cell) return true;
             }
             var top = SpreadDock.LocalTopLeft;
