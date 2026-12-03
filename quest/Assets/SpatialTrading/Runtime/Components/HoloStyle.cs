@@ -40,6 +40,12 @@ namespace SpatialTrading.Components
         public const float GrabStripDepthMm = 32f;
         public const float GrabStripOverhangMm = 8f;
 
+        /// <summary>How far the ray-grab strip reaches above the top edge (panel millimetres) on a panel drawn at
+        /// <paramref name="planeScale"/>: the strip keeps its full 40 mm height in the world, growing only upward, so no
+        /// button comes under it. 8 mm at 1×; about 25 mm on the 0.7× hand plane.</summary>
+        public static float GrabStripOverhangFor(float planeScale) =>
+            (GrabStripDepthMm + GrabStripOverhangMm) / planeScale - GrabStripDepthMm;
+
         /// <summary>Width of the centred ray-grab strip for a panel <paramref name="panelWidthMm"/> wide.</summary>
         public static float GrabStripWidthMm(float panelWidthMm) => Mathf.Min(panelWidthMm * .4f, 200f);
 

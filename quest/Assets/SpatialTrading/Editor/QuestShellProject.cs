@@ -367,7 +367,7 @@ namespace SpatialTrading.Editor
             var cell = SpreadLayout.CellMetersFor(rect.Plane);
             var centre = SpreadWorkspace.LocalCenter(rect);
             var size = HoloStyle.SizeFor(rect) * .001f;
-            var at = SpreadPanel.SpinHandleOffset(size.x, size.y, below, right);
+            var at = SpreadPanel.SpinHandleOffset(size.x, size.y, below, right, 1f); // eye plane only
             float x = centre.x + at.x, y = centre.y + at.y;
             var half = SpreadPanel.HandleHitSize * .5f;
             float x0 = x - half, x1 = x + half, y0 = y - half, y1 = y + half;
@@ -740,11 +740,15 @@ namespace SpatialTrading.Editor
                 SpinSide(panel.Id, defaults[panel.Id], out var wantBelow, out var wantRight);
                 if ((spinSign < 0f) != wantBelow || spinRight != wantRight)
                     throw new BuildFailedException(panel.name + " spin handle is on the wrong side for its default neighbours.");
-                var spinAt = SpreadPanel.SpinHandleOffset(size.x, size.y, wantBelow, wantRight);
+                var planeScale = SpreadLayout.ScaleFor(defaults[panel.Id].Plane);
+                var spinHalf = SpreadPanel.HandleHitSize * .5f / planeScale; // panel space; the handle is drawn at 1 / scale
+                if ((panel.SpinHandle.localScale - Vector3.one / planeScale).sqrMagnitude > 1e-8f)
+                    throw new BuildFailedException(panel.name + " spin handle must be drawn at 1 / plane scale (55 mm in the world).");
+                var spinAt = SpreadPanel.SpinHandleOffset(size.x, size.y, wantBelow, wantRight, planeScale);
                 if (Vector3.Distance(panel.SpinHandle.localPosition, new Vector3(spinAt.x, spinAt.y, -.004f)) > 1e-5f)
-                    throw new BuildFailedException(panel.name + " spin handle is not 40 mm beyond its top (or bottom) edge.");
-                if (Mathf.Abs(panel.SpinHandle.localPosition.x - size.x * .5f) < SpreadPanel.HandleHitSize &&
-                    Mathf.Abs(panel.SpinHandle.localPosition.y + size.y * .5f) < SpreadPanel.HandleHitSize)
+                    throw new BuildFailedException(panel.name + " spin handle is not where SpinHandleOffset puts it.");
+                if (Mathf.Abs(panel.SpinHandle.localPosition.x - size.x * .5f) < SpreadPanel.HandleHitSize * .5f + spinHalf &&
+                    Mathf.Abs(panel.SpinHandle.localPosition.y + size.y * .5f) < SpreadPanel.HandleHitSize * .5f + spinHalf)
                     throw new BuildFailedException(panel.name + " spin handle grab square overlaps the corner handle.");
                 if (Mathf.Abs(spinHit.size.z - .02f) > 1e-5f)
                     throw new BuildFailedException(panel.name + " spin handle collider depth must be 0.02.");
@@ -753,13 +757,16 @@ namespace SpatialTrading.Editor
                 var spinMark = panel.SpinHandle.Find("Spin mark");
                 if (spinMark == null || spinMark.GetComponent<Canvas>() == null || spinMark.GetComponentInChildren<SpinHandleGraphic>(true) == null)
                     throw new BuildFailedException(panel.name + " has no spin mark canvas with a SpinHandleGraphic.");
-                if (spinSign > 0f && panel.SpinHandle.localPosition.y - SpreadPanel.HandleHitSize * .5f <= size.y * .5f + HoloStyle.GrabStripOverhangMm * .001f)
+                var overhang = HoloStyle.GrabStripOverhangFor(planeScale) * .001f;
+                if (spinSign > 0f && panel.SpinHandle.localPosition.y - spinHalf <= size.y * .5f + overhang)
                     throw new BuildFailedException(panel.name + " spin handle grab square overlaps the ray-grab strip.");
                 var strip = panel.GetComponentsInChildren<BoxCollider>(true).FirstOrDefault(c => c.name == "Grab bar");
-                var stripDepth = (HoloStyle.GrabStripDepthMm + HoloStyle.GrabStripOverhangMm) * .001f;
+                var stripDepth = HoloStyle.GrabStripDepthMm * .001f + overhang;
+                if (Mathf.Abs(stripDepth * planeScale - (HoloStyle.GrabStripDepthMm + HoloStyle.GrabStripOverhangMm) * .001f) > 1e-5f)
+                    throw new BuildFailedException(panel.name + " ray-grab strip is shorter in the world than on an eye-plane panel.");
                 if (strip == null || Mathf.Abs(strip.size.x - HoloStyle.GrabStripWidthMm(size.x * 1000f) * .001f) > 1e-5f ||
                     Mathf.Abs(strip.size.y - stripDepth) > 1e-5f ||
-                    Mathf.Abs(strip.center.y - (size.y * .5f + HoloStyle.GrabStripOverhangMm * .001f - stripDepth * .5f)) > 1e-5f ||
+                    Mathf.Abs(strip.center.y - (size.y * .5f + overhang - stripDepth * .5f)) > 1e-5f ||
                     Mathf.Abs(strip.center.x) > 1e-5f)
                     throw new BuildFailedException(panel.name + " ray-grab strip does not match its HoloStyle footprint.");
             }

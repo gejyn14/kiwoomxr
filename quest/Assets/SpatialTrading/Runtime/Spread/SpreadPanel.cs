@@ -140,9 +140,11 @@ namespace SpatialTrading.Spread
             {
                 // A short strip on the top edge, in front of the canvas: the ray-grab target.
                 // Buttons stay out of its footprint (HoloStyle.GrabStrip*), so a ray never grabs where it means to press.
-                var depth = (HoloStyle.GrabStripDepthMm + HoloStyle.GrabStripOverhangMm) * .001f;
+                // On the 0.7× hand plane it reaches further up, so it is as easy to hit as on an eye-plane panel.
+                var overhang = HoloStyle.GrabStripOverhangFor(_scale) * .001f;
+                var depth = HoloStyle.GrabStripDepthMm * .001f + overhang;
                 _grabBar.size = new Vector3(HoloStyle.GrabStripWidthMm(size.x) * .001f, depth, .012f);
-                _grabBar.center = new Vector3(0f, h * .5f + HoloStyle.GrabStripOverhangMm * .001f - depth * .5f, -.006f);
+                _grabBar.center = new Vector3(0f, h * .5f + overhang - depth * .5f, -.006f);
             }
             if (_grabMark != null)
                 _grabMark.rectTransform.sizeDelta =
@@ -282,18 +284,24 @@ namespace SpatialTrading.Spread
             if (_spinHandle != null) ResetSpinHandle();
         }
 
-        /// <summary>Spin handle centre in panel space (metres) for a panel <paramref name="w"/> × <paramref name="h"/> metres:
-        /// 40 mm beyond the top (or bottom) edge, centred or, with <paramref name="right"/>, clear of the corner handle.</summary>
-        public static Vector2 SpinHandleOffset(float w, float h, bool below, bool right) =>
-            new Vector2(right ? w * .5f - SpinRightInsetMm * 0.001f : 0f, (below ? -1f : 1f) * (h * .5f + SpinHandleAboveMm * 0.001f));
+        /// <summary>Spin handle centre in panel space (metres) for a panel <paramref name="w"/> × <paramref name="h"/> metres
+        /// drawn at <paramref name="planeScale"/>: beyond the top (or bottom) edge, centred or, with <paramref name="right"/>,
+        /// clear of the corner handle. The handle is drawn at 1 / planeScale, so it is the same 55 mm in the world on every
+        /// plane; at 1× it sits 40 mm out, and on the hand plane far enough out to clear the taller grab strip.</summary>
+        public static Vector2 SpinHandleOffset(float w, float h, bool below, bool right, float planeScale)
+        {
+            var out_ = HoloStyle.GrabStripOverhangFor(planeScale) + (SpinHandleAboveMm - HoloStyle.GrabStripOverhangMm) / planeScale;
+            var inset = (SpinRightInsetMm - HandleHitSize * 500f) + HandleHitSize * 500f / planeScale;
+            return new Vector2(right ? w * .5f - inset * 0.001f : 0f, (below ? -1f : 1f) * (h * .5f + out_ * 0.001f));
+        }
 
         private void ResetSpinHandle()
         {
             var size = HoloStyle.SizeFor(_rect) * 0.001f;
-            var at = SpinHandleOffset(size.x, size.y, _spinBelow, _spinAtRight);
+            var at = SpinHandleOffset(size.x, size.y, _spinBelow, _spinAtRight, _scale);
             _spinHandle.localPosition = new Vector3(at.x, at.y, -.004f);
             _spinHandle.localRotation = Quaternion.identity;
-            _spinHandle.localScale = Vector3.one;
+            _spinHandle.localScale = Vector3.one / _scale;
         }
 
         /// <summary>Starts a move. Refused only mid-flight (the grab interactables are off then anyway); a fade-in is
