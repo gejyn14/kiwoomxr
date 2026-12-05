@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 namespace SpatialTrading.Domain
 {
-    public enum PanelId { Watchlist, Chart, OrderBook, News, Balance, Order }
+    public enum PanelId { Watchlist, Chart, OrderBook, News, Balance, Order, Article }
 
     public enum Plane { Eye, Hand }
 
@@ -67,6 +67,7 @@ namespace SpatialTrading.Domain
                 case PanelId.OrderBook: return new PanelRect(Plane.Eye, 1, -7, 7, 11);
                 case PanelId.News: return new PanelRect(Plane.Eye, 8, -7, 5, 11);
                 case PanelId.Order: return new PanelRect(Plane.Hand, -2, -3, 9, 6);
+                case PanelId.Article: return new PanelRect(Plane.Eye, 13, -7, 6, 11);
                 default: throw new ArgumentOutOfRangeException(nameof(id));
             }
         }
@@ -75,6 +76,9 @@ namespace SpatialTrading.Domain
 
         /// <summary>Restore dock width in mm: padding, one 64 mm button plus 8 mm gap per dismissed panel, "기본 배치로" (150 mm).</summary>
         public static float DockWidthMm(int dismissedCount) => 24f + dismissedCount * (64f + 8f) + 150f;
+
+        /// <summary>False for panels that live only while open (the article): no dock button, no tray icon.</summary>
+        public static bool Docked(PanelId id) => id != PanelId.Article;
 
         public static float ScaleFor(Plane p) => p == Plane.Hand ? HandScale : 1f;
 
@@ -148,6 +152,7 @@ namespace SpatialTrading.Domain
             dismissed.Clear();
             floating.Clear();
             foreach (var id in Ids) rects[id] = DefaultRect(id);
+            dismissed.Add(PanelId.Article);
         }
 
         public static ChartDetail ChartDetailFor(PanelRect r)
@@ -171,6 +176,7 @@ namespace SpatialTrading.Domain
                 case PanelId.Watchlist: minW = 5; minH = 8; maxW = 8; maxH = 12; break;
                 case PanelId.OrderBook: minW = 6; minH = 8; maxW = 12; maxH = 12; break;
                 case PanelId.News: minW = 5; minH = 6; maxW = 10; maxH = 12; break;
+                case PanelId.Article: minW = 5; minH = 6; maxW = 10; maxH = 12; break;
                 case PanelId.Balance: minW = 6; minH = 3; maxW = 12; maxH = 6; break;
                 case PanelId.Order: minW = 6; minH = 4; maxW = 12; maxH = 7; break;
                 default: minW = 4; minH = 3; maxW = 16; maxH = 10; break;

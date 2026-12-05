@@ -8,7 +8,7 @@ namespace SpatialTrading.Tests
     {
         static readonly PanelId[] All =
         {
-            PanelId.Watchlist, PanelId.Chart, PanelId.OrderBook, PanelId.News, PanelId.Balance, PanelId.Order,
+            PanelId.Watchlist, PanelId.Chart, PanelId.OrderBook, PanelId.News, PanelId.Balance, PanelId.Order, PanelId.Article,
         };
 
         static readonly (PanelId Id, PanelRect Rect)[] Spec =
@@ -19,6 +19,7 @@ namespace SpatialTrading.Tests
             (PanelId.OrderBook, new PanelRect(Plane.Eye, 1, -7, 7, 11)),
             (PanelId.News, new PanelRect(Plane.Eye, 8, -7, 5, 11)),
             (PanelId.Order, new PanelRect(Plane.Hand, -2, -3, 9, 6)),
+            (PanelId.Article, new PanelRect(Plane.Eye, 13, -7, 6, 11)),
         };
 
         static void AssertInBounds(PanelRect r)
@@ -44,7 +45,7 @@ namespace SpatialTrading.Tests
             Assert.That(System.Enum.GetValues(typeof(PanelId)).Cast<PanelId>(), Is.EquivalentTo(All));
             var l = SpreadLayout.TraderDefault();
             foreach (var (id, rect) in Spec) Assert.That(l[id], Is.EqualTo(rect), id.ToString());
-            foreach (var p in All) AssertInBounds(l[p]);
+            foreach (var p in All.Where(p => !l.IsDismissed(p))) AssertInBounds(l[p]);
             AssertNoOverlap(l);
         }
 
@@ -54,7 +55,7 @@ namespace SpatialTrading.Tests
             const double eyeDistance = 1.10;
             var l = SpreadLayout.TraderDefault();
             var cell = SpreadLayout.CellMetersFor(Plane.Eye);
-            foreach (var p in All.Where(p => l[p].Plane == Plane.Eye))
+            foreach (var p in All.Where(p => !l.IsDismissed(p) && l[p].Plane == Plane.Eye))
             {
                 var r = l[p];
                 Assert.That(r.X, Is.GreaterThanOrEqualTo(-13), p.ToString());
@@ -126,7 +127,35 @@ namespace SpatialTrading.Tests
             l.Resize(PanelId.Chart, 4, 3);
             l.Reset();
             foreach (var (id, rect) in Spec) Assert.That(l[id], Is.EqualTo(rect), id.ToString());
-            Assert.That(l.Dismissed, Is.Empty);
+            Assert.That(l.Dismissed, Is.EqualTo(new[] { PanelId.Article }));
+        }
+
+        [Test] public void Reset_leaves_article_dismissed()
+        {
+            var l = SpreadLayout.TraderDefault();
+            Assert.That(l.Dismissed, Is.EqualTo(new[] { PanelId.Article }));
+            l.Restore(PanelId.Article);
+            l.Dismiss(PanelId.Order);
+            l.Reset();
+            Assert.That(l.Dismissed, Is.EqualTo(new[] { PanelId.Article }));
+        }
+
+        [Test] public void Docked_excludes_article_only()
+        {
+            foreach (var id in All) Assert.That(SpreadLayout.Docked(id), Is.EqualTo(id != PanelId.Article), id.ToString());
+        }
+
+        [Test] public void Article_limits()
+        {
+            var l = SpreadLayout.TraderDefault();
+            l.Restore(PanelId.Article);
+            l.Float(PanelId.Article, Plane.Eye); // the eye grid is full by default; a floating panel resizes unblocked
+            var small = l.Resize(PanelId.Article, 1, 1);
+            Assert.That(small.Width, Is.EqualTo(5));
+            Assert.That(small.Height, Is.EqualTo(6));
+            var r = l.Resize(PanelId.Article, 99, 99);
+            Assert.That(r.Width, Is.EqualTo(10));
+            Assert.That(r.Height, Is.EqualTo(12));
         }
 
         [Test] public void DropSnapsToNearestCell()
@@ -196,7 +225,7 @@ namespace SpatialTrading.Tests
             var slot = l[PanelId.News];
             l.Dismiss(PanelId.News);
             Assert.That(l.IsDismissed(PanelId.News), Is.True);
-            Assert.That(l.Dismissed, Is.EqualTo(new[] { PanelId.News }));
+            Assert.That(l.Dismissed, Is.EqualTo(new[] { PanelId.News, PanelId.Article }));
             l.Drop(PanelId.OrderBook, Plane.Eye, (slot.X + 4.3f) * 0.05f, (slot.Y + 5.3f) * 0.05f);
             var r = l.Restore(PanelId.News);
             Assert.That(l.IsDismissed(PanelId.News), Is.False);

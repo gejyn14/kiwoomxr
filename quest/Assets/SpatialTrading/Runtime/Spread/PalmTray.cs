@@ -86,6 +86,7 @@ namespace SpatialTrading.Spread
                 case PanelId.OrderBook: return "호가";
                 case PanelId.News: return "뉴스";
                 case PanelId.Balance: return "잔고";
+                case PanelId.Article: return "기사";
                 default: return "주문";
             }
         }
@@ -224,7 +225,7 @@ namespace SpatialTrading.Spread
             foreach (var icon in _icons)
             {
                 if (icon?.Root == null) continue;
-                var on = _workspace.Layout.IsDismissed(icon.Id);
+                var on = SpreadLayout.Docked(icon.Id) && _workspace.Layout.IsDismissed(icon.Id);
                 if (icon.Root.gameObject.activeSelf != on) icon.Root.gameObject.SetActive(on);
                 if (on) shown.Add(icon);
             }

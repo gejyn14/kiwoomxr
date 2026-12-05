@@ -48,7 +48,7 @@ namespace SpatialTrading.Spread
             canvas.pivot = canvas.anchorMin = canvas.anchorMax = new Vector2(0f, 1f);
             canvas.anchoredPosition = Vector2.zero;
             var list = new System.Collections.Generic.List<Entry>();
-            foreach (PanelId id in Enum.GetValues(typeof(PanelId))) list.Add(Build(false, id, PalmTray.Abbreviation(id), ButtonMm, font));
+            foreach (PanelId id in Enum.GetValues(typeof(PanelId))) if (SpreadLayout.Docked(id)) list.Add(Build(false, id, PalmTray.Abbreviation(id), ButtonMm, font));
             list.Add(Build(true, default, "기본 배치로", ResetWidthMm, font));
             _entries = list.ToArray();
             Refresh();
