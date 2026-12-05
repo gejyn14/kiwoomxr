@@ -93,7 +93,17 @@ namespace SpatialTrading.Market
                 var items = new List<NewsItem>();
                 foreach (var token in Array(Object(value, "items"), "items"))
                 {
-                    var n = Object(token, "kind", "source", "title", "published_at", "mentions", "filing_type");
+                    // "id" and "url" arrive together (both strings or both null); older gateways omit both keys.
+                    var n = token is JObject rawItem && rawItem.ContainsKey("id")
+                        ? Object(token, "kind", "source", "title", "published_at", "mentions", "filing_type", "id", "url")
+                        : Object(token, "kind", "source", "title", "published_at", "mentions", "filing_type");
+                    string id = null, url = null;
+                    if (n.ContainsKey("id"))
+                    {
+                        id = Text(n, "id", true); url = Text(n, "url", true);
+                        if (id == null != (url == null)) throw Invalid();
+                        if (id != null && (!Regex.IsMatch(id, @"^[0-9a-f]{16}$") || !url.StartsWith("https://", StringComparison.Ordinal))) throw Invalid();
+                    }
                     var kind = Text(n, "kind");
                     if (kind != "NEWS" && kind != "FILING") throw Invalid();
                     var mentions = new List<string>();
@@ -104,11 +114,50 @@ namespace SpatialTrading.Market
                         mentions.Add(m.Value<string>());
                     }
                     items.Add(new NewsItem(kind == "FILING", Text(n, "source"), Text(n, "title"),
-                        Time(n, "published_at") ?? throw Invalid(), mentions, Text(n, "filing_type", true)));
+                        Time(n, "published_at") ?? throw Invalid(), mentions, Text(n, "filing_type", true), id, url));
                 }
                 feed = new NewsFeed(items);
             }
             return Wrap(root, feed, DataOrigin.News);
+        }
+
+        /// <summary>One article from <c>GET /v1/news/{id}/article</c>: exactly the nine gateway fields.</summary>
+        public static ArticleDocument Article(string json)
+        {
+            if (string.IsNullOrWhiteSpace(json) || json.Length > 2 * 1024 * 1024) throw Invalid();
+            try
+            {
+                JToken parsed;
+                using (var reader = new JsonTextReader(new StringReader(json)) { DateParseHandling = DateParseHandling.None, MaxDepth = 8 })
+                {
+                    parsed = JToken.ReadFrom(reader, new JsonLoadSettings { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error });
+                    if (reader.Read()) throw Invalid();
+                }
+                var a = Object(parsed, "id", "kind", "source", "title", "published_at", "url", "filing_type", "paragraphs", "state");
+                var id = Text(a, "id");
+                var kind = Text(a, "kind");
+                var url = Text(a, "url");
+                if (!Regex.IsMatch(id, @"^[0-9a-f]{16}$") || kind != "NEWS" && kind != "FILING" ||
+                    !url.StartsWith("https://", StringComparison.Ordinal)) throw Invalid();
+                var paragraphs = new List<string>();
+                foreach (var p in Array(a, "paragraphs"))
+                {
+                    if (p.Type != JTokenType.String) throw Invalid();
+                    paragraphs.Add(p.Value<string>());
+                }
+                if (paragraphs.Count > 40) throw Invalid();
+                ArticleState state;
+                switch (Text(a, "state"))
+                {
+                    case "LIVE": state = paragraphs.Count == 0 ? ArticleState.BodyUnavailable : ArticleState.Live; break;
+                    case "BODY_UNAVAILABLE": state = ArticleState.BodyUnavailable; break;
+                    case "FILING": state = ArticleState.Filing; break;
+                    default: throw Invalid();
+                }
+                return new ArticleDocument(id, kind == "FILING", Text(a, "source"), Text(a, "title"),
+                    Time(a, "published_at") ?? throw Invalid(), url, Text(a, "filing_type", true), paragraphs, state);
+            }
+            catch (Exception error) when (error is JsonException || error is ArgumentException) { throw Invalid(); }
         }
 
         private static JObject Read(string json, string code, Guid correlation, string origin = "KIWOOM")

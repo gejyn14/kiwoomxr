@@ -68,7 +68,7 @@ namespace SpatialTrading.Tests
         }
 
         static NewsItem Item(string title, int h, int m, string[] mentions, bool filing = false, string source = "연합뉴스", int day = 28) =>
-            new NewsItem(filing, source, title, new DateTimeOffset(2026, 10, day, h, m, 0, Kst), mentions, filing ? "주요사항보고" : null);
+            new NewsItem(filing, source, title, new DateTimeOffset(2026, 10, day, h, m, 0, Kst), mentions, filing ? "주요사항보고" : null, "0123456789abcdef", "https://www.yna.co.kr/x");
 
         [Test]
         public void NewsRankBoostsSelectedStockThenRecency()
@@ -478,6 +478,15 @@ namespace SpatialTrading.Tests
         {
             var rows = Rows(c => Daily(c, Closes(3), DataOrigin.Synthetic), c => null, TraderCatalog.Samsung);
             Assert.That(rows[0].Status, Does.Contain(StatusText.Synthetic));
+        }
+
+        [Test]
+        public void NewsRowCarriesIdUrlAndFilingType()
+        {
+            var feed = new NewsFeed(new[] { Item("공시", 10, 0, new string[0], filing: true) });
+            var row = NewsView.Rank(new Observation<NewsFeed>(feed, DataState.Live, DataOrigin.News, Now, Now), null, Now)[0];
+            Assert.That(row.Id, Is.EqualTo("0123456789abcdef")); Assert.That(row.Url, Is.EqualTo("https://www.yna.co.kr/x"));
+            Assert.That(row.FilingType, Is.EqualTo("주요사항보고"));
         }
     }
 }

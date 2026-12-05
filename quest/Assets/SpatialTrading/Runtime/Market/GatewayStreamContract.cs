@@ -96,6 +96,34 @@ namespace SpatialTrading.Market
             return b[0] == 10 || b[0] == 172 && b[1] >= 16 && b[1] <= 31 || b[0] == 192 && b[1] == 168;
         }
 
+        static readonly string[] ArticleHosts = { "www.hankyung.com", "www.yna.co.kr", "dart.fss.or.kr" };
+
+        /// <summary>Whether an article's original link may be opened: https, a known publisher host, no user info.</summary>
+        public static bool AllowedArticleUrl(string url) =>
+            !string.IsNullOrEmpty(url) && Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == "https" &&
+            uri.UserInfo.Length == 0 && Array.IndexOf(ArticleHosts, uri.Host.ToLowerInvariant()) >= 0 &&
+            url.IndexOf('@') < 0;
+
+        /// <summary>
+        /// The article route next to the stream: <c>{stream prefix}/v1/news/{id}/article</c> over https (wss) or http (ws).
+        /// </summary>
+        public static Uri ArticleUri(Uri stream, string id)
+        {
+            const string Suffix = "/v1/stream";
+            if (stream == null || id == null || !Regex.IsMatch(id, @"^[0-9a-f]{16}$")) throw new ArgumentException("Invalid article address.");
+            var path = stream.AbsolutePath;
+            if (!path.EndsWith(Suffix, StringComparison.Ordinal) || stream.Scheme != "wss" && stream.Scheme != "ws")
+                throw new ArgumentException("Stream address must end with /v1/stream.");
+            var builder = new UriBuilder(stream)
+            {
+                Scheme = stream.Scheme == "wss" ? "https" : "http",
+                Path = path.Substring(0, path.Length - Suffix.Length) + "/v1/news/" + id + "/article",
+                Query = "", Fragment = ""
+            };
+            if (stream.IsDefaultPort) builder.Port = -1;
+            return builder.Uri;
+        }
+
         /// <summary>Largest accepted <c>gateway.json</c>, in bytes on disk and characters once read.</summary>
         public const int MaxSettingsChars = 64 * 1024;
 

@@ -49,13 +49,16 @@ namespace SpatialTrading.Domain
         public DateTimeOffset PublishedAt { get; }
         public IReadOnlyList<string> Mentions { get; }
         public string FilingType { get; }
+        /// <summary>Gateway article id (16 lowercase hex) and original link; both null when the item has no article.</summary>
+        public string Id { get; }
+        public string Url { get; }
         public NewsItem(bool isFiling, string source, string title, DateTimeOffset publishedAt,
-            IReadOnlyList<string> mentions, string filingType)
+            IReadOnlyList<string> mentions, string filingType, string id = null, string url = null)
         {
             if (source == null || string.IsNullOrWhiteSpace(title) || mentions == null)
                 throw new ArgumentException("News requires source, title and mentions.");
             IsFiling = isFiling; Source = source; Title = title; PublishedAt = publishedAt;
-            Mentions = new List<string>(mentions).AsReadOnly(); FilingType = filingType;
+            Mentions = new List<string>(mentions).AsReadOnly(); FilingType = filingType; Id = id; Url = url;
         }
     }
 

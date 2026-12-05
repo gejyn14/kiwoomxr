@@ -303,5 +303,58 @@ namespace SpatialTrading.Tests
 
         static decimal? Reference(string value) =>
             ((StreamUpdate)GatewayStreamContract.Parse(Envelope("candles_1d", "005930", "KIWOOM", value), Sub)).Candles.Value.Candles[0].Reference;
+
+        const string Id16 = "0123456789abcdef";
+        static string News8(string id, string url) => NewsValue.Replace("\"filing_type\":\"A001\"}",
+            "\"filing_type\":\"A001\",\"id\":" + id + ",\"url\":" + url + "}");
+        static StreamUpdate ParseNews(string value) => (StreamUpdate)GatewayStreamContract.Parse(Envelope("news", "NEWS", "NEWS", value), Sub);
+
+        [Test]
+        public void NewsWithSixKeysHasNoIdOrUrl()
+        {
+            var item = ParseNews(NewsValue).News.Value.Items[0];
+            Assert.That(item.Id, Is.Null); Assert.That(item.Url, Is.Null);
+        }
+
+        [Test]
+        public void NewsWithEightKeysCarriesIdAndUrl()
+        {
+            var item = ParseNews(News8("\"" + Id16 + "\"", "\"https://www.yna.co.kr/x\"")).News.Value.Items[0];
+            Assert.That(item.Id, Is.EqualTo(Id16)); Assert.That(item.Url, Is.EqualTo("https://www.yna.co.kr/x"));
+            var none = ParseNews(News8("null", "null")).News.Value.Items[0];
+            Assert.That(none.Id, Is.Null); Assert.That(none.Url, Is.Null);
+        }
+
+        [Test]
+        public void NewsRejectsSevenKeysMismatchedNullsAndMalformedId()
+        {
+            var seven = NewsValue.Replace("\"filing_type\":\"A001\"}", "\"filing_type\":\"A001\",\"id\":\"" + Id16 + "\"}");
+            Assert.Throws<FormatException>(() => ParseNews(seven));
+            Assert.Throws<FormatException>(() => ParseNews(News8("\"" + Id16 + "\"", "null")));
+            Assert.Throws<FormatException>(() => ParseNews(News8("null", "\"https://www.yna.co.kr/x\"")));
+            foreach (var bad in new[] { "\"0123456789ABCDEF\"", "\"0123456789abcde\"", "\"0123456789abcdef0\"", "\"zzzzzzzzzzzzzzzz\"", "5" })
+                Assert.Throws<FormatException>(() => ParseNews(News8(bad, "\"https://www.yna.co.kr/x\"")));
+        }
+
+        [Test]
+        public void ArticleUriDerivesHttpAddressFromStream()
+        {
+            Assert.That(GatewayStreamContract.ArticleUri(new Uri("wss://h.ts.net/kxr/v1/stream"), Id16).ToString(),
+                Is.EqualTo("https://h.ts.net/kxr/v1/news/" + Id16 + "/article"));
+            Assert.That(GatewayStreamContract.ArticleUri(new Uri("ws://10.0.0.2:8471/v1/stream"), Id16).ToString(),
+                Is.EqualTo("http://10.0.0.2:8471/v1/news/" + Id16 + "/article"));
+            Assert.Throws<ArgumentException>(() => GatewayStreamContract.ArticleUri(new Uri("wss://h.ts.net/kxr/stream"), Id16));
+            Assert.Throws<ArgumentException>(() => GatewayStreamContract.ArticleUri(new Uri("wss://h.ts.net/v1/stream"), "NOPE"));
+            Assert.Throws<ArgumentException>(() => GatewayStreamContract.ArticleUri(new Uri("wss://h.ts.net/v1/stream"), null));
+        }
+
+        [Test]
+        public void AllowedArticleUrlIsHttpsOnKnownHostsWithoutUserInfo()
+        {
+            foreach (var ok in new[] { "https://www.hankyung.com/a/1", "https://www.yna.co.kr/x", "https://dart.fss.or.kr/dsaf001/main.do?rcpNo=1" })
+                Assert.That(GatewayStreamContract.AllowedArticleUrl(ok), Is.True, ok);
+            foreach (var bad in new[] { "http://www.yna.co.kr/x", "https://evil.com/x", "https://u@www.yna.co.kr/x", "", null, "not a url", "https://www.yna.co.kr.evil.com/x" })
+                Assert.That(GatewayStreamContract.AllowedArticleUrl(bad), Is.False, bad);
+        }
     }
 }

@@ -124,5 +124,49 @@ namespace SpatialTrading.Tests
             var value = JObject.Parse(CandleWith(",\"reference\":\"0\""));
             Assert.Throws<ArgumentException>(() => GatewayContract.Candles(Envelope(value).ToString(), "005930", Correlation)); // same as any invalid candle
         }
+
+        private const string ArticleJson = "{\"id\":\"0123456789abcdef\",\"kind\":\"NEWS\",\"source\":\"연합뉴스\",\"title\":\"제목\"," +
+            "\"published_at\":\"2026-12-06T09:00:00+09:00\",\"url\":\"https://www.yna.co.kr/x\",\"filing_type\":null," +
+            "\"paragraphs\":[\"하나\",\"둘\"],\"state\":\"LIVE\"}";
+
+        [Test]
+        public void ArticleDecodesAllFields()
+        {
+            var a = GatewayContract.Article(ArticleJson);
+            Assert.That(a.Id, Is.EqualTo("0123456789abcdef")); Assert.That(a.IsFiling, Is.False);
+            Assert.That(a.Source, Is.EqualTo("연합뉴스")); Assert.That(a.Title, Is.EqualTo("제목"));
+            Assert.That(a.PublishedAt, Is.EqualTo(new DateTimeOffset(2026, 12, 6, 9, 0, 0, TimeSpan.FromHours(9))));
+            Assert.That(a.Url, Is.EqualTo("https://www.yna.co.kr/x")); Assert.That(a.FilingType, Is.Null);
+            Assert.That(a.Paragraphs, Is.EqualTo(new[] { "하나", "둘" })); Assert.That(a.State, Is.EqualTo(ArticleState.Live));
+        }
+
+        [Test]
+        public void ArticleLiveWithoutParagraphsIsBodyUnavailable()
+        {
+            var json = ArticleJson.Replace("[\"하나\",\"둘\"]", "[]");
+            Assert.That(GatewayContract.Article(json).State, Is.EqualTo(ArticleState.BodyUnavailable));
+        }
+
+        [Test]
+        public void ArticleDecodesFilingAndBodyUnavailableStates()
+        {
+            var f = GatewayContract.Article(ArticleJson.Replace("\"NEWS\"", "\"FILING\"").Replace("null", "\"A001\"")
+                .Replace("[\"하나\",\"둘\"]", "[]").Replace("\"LIVE\"", "\"FILING\""));
+            Assert.That(f.IsFiling, Is.True); Assert.That(f.State, Is.EqualTo(ArticleState.Filing)); Assert.That(f.FilingType, Is.EqualTo("A001"));
+            Assert.That(GatewayContract.Article(ArticleJson.Replace("\"LIVE\"", "\"BODY_UNAVAILABLE\"")).State, Is.EqualTo(ArticleState.BodyUnavailable));
+        }
+
+        [Test]
+        public void ArticleRejectsMalformedShapes()
+        {
+            Assert.Throws<FormatException>(() => GatewayContract.Article(ArticleJson.Replace("\"state\":\"LIVE\"", "\"state\":\"LIVE\",\"extra\":1")));
+            Assert.Throws<FormatException>(() => GatewayContract.Article(ArticleJson.Replace(",\"state\":\"LIVE\"", "")));
+            Assert.Throws<FormatException>(() => GatewayContract.Article(ArticleJson.Replace("\"LIVE\"", "\"WAT\"")));
+            Assert.Throws<FormatException>(() => GatewayContract.Article(ArticleJson.Replace("\"NEWS\"", "\"BLOG\"")));
+            Assert.Throws<FormatException>(() => GatewayContract.Article(ArticleJson.Replace("0123456789abcdef", "XYZ")));
+            Assert.Throws<FormatException>(() => GatewayContract.Article(ArticleJson.Replace("[\"하나\",\"둘\"]", "[1]")));
+            Assert.Throws<FormatException>(() => GatewayContract.Article("not json"));
+            Assert.Throws<FormatException>(() => GatewayContract.Article(""));
+        }
     }
 }
