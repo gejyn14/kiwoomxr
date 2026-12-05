@@ -46,7 +46,7 @@ namespace SpatialTrading.Editor
             if (Application.unityVersion != "6000.0.67f1")
                 throw new BuildFailedException("Use the pinned Unity 6000.0.67f1 editor.");
             PlayerSettings.companyName = "SpatialTrading";
-            PlayerSettings.productName = "Spatial Trading Shell";
+            PlayerSettings.productName = "Kiwoom XR";
             PlayerSettings.bundleVersion = "0.1.0";
             PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android, "com.kiwoomxr.spatialshell");
             PlayerSettings.SetScriptingBackend(NamedBuildTarget.Android, ScriptingImplementation.IL2CPP);
