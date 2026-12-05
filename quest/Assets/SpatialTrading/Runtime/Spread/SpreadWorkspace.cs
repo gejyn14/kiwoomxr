@@ -528,6 +528,7 @@ namespace SpatialTrading.Spread
                 doc =>
                 {
                     if (!_articleRequest.IsCurrent(ticket)) return;
+                    if (doc.Id != row.Id) { article.ShowUnavailable(row, _layout[PanelId.Article]); return; } // not the tapped item
                     article.Show(doc, _layout[PanelId.Article]);
                 },
                 () =>

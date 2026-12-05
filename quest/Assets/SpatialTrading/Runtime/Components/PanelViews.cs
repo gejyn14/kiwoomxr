@@ -245,44 +245,17 @@ namespace SpatialTrading.Components
         { Tag = tag; IsFiling = isFiling; Title = title; TimeText = timeText; Id = id; Url = url; FilingType = filingType; }
     }
 
-    /// <summary>Copy and text paging for the article panel.</summary>
+    /// <summary>Copy for the article panel.</summary>
     public static class ArticleView
     {
         public const string Loading = "본문 불러오는 중";
         public const string Unavailable = "본문을 불러오지 못했습니다 · 원문 열기로 보세요";
         public const string OpenOriginal = "원문 열기";
-        public static string FilingLine(string type) => "공시 · " + type;
+        public const string FilingWithoutType = "공시 · 원문 열기로 보세요";
 
-        /// <summary>
-        /// Packs whole paragraphs into pages of at most <paramref name="charsPerPage"/> characters. A longer paragraph
-        /// splits at the last space at or before the limit, or hard-splits when it has none.
-        /// </summary>
-        public static IReadOnlyList<IReadOnlyList<string>> Pages(IReadOnlyList<string> paragraphs, int charsPerPage)
-        {
-            var pages = new List<IReadOnlyList<string>>();
-            if (paragraphs == null || charsPerPage <= 0) return pages.AsReadOnly();
-            var page = new List<string>(); var used = 0;
-            foreach (var paragraph in paragraphs)
-            {
-                var rest = paragraph ?? "";
-                while (rest.Length > 0)
-                {
-                    string chunk;
-                    if (rest.Length <= charsPerPage) { chunk = rest; rest = ""; }
-                    else
-                    {
-                        var cut = rest.LastIndexOf(' ', charsPerPage);
-                        if (cut <= 0) cut = charsPerPage;
-                        chunk = rest.Substring(0, cut).TrimEnd(); rest = rest.Substring(cut).TrimStart();
-                        if (chunk.Length == 0) continue;
-                    }
-                    if (page.Count > 0 && used + chunk.Length > charsPerPage) { pages.Add(page.AsReadOnly()); page = new List<string>(); used = 0; }
-                    page.Add(chunk); used += chunk.Length;
-                }
-            }
-            if (page.Count > 0) pages.Add(page.AsReadOnly());
-            return pages.AsReadOnly();
-        }
+        /// <summary>The filing line: "공시 · {type}", or a pointer to the original when the filing name carried no type.</summary>
+        public static string FilingLine(string type) =>
+            string.IsNullOrWhiteSpace(type) ? FilingWithoutType : "공시 · " + type;
     }
 
     public static class NewsView

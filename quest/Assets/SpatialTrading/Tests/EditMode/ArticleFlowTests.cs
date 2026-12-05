@@ -2,12 +2,14 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using NUnit.Framework;
 using SpatialTrading.Components;
 using SpatialTrading.Domain;
 using SpatialTrading.Market;
 using SpatialTrading.Spread;
 using UnityEngine;
+using UnityEngine.TestTools;
 using UnityEngine.UI;
 using Object = UnityEngine.Object;
 
@@ -200,6 +202,20 @@ namespace SpatialTrading.Tests
             Assert.That(Quaternion.Angle(articleRot, newsRot), Is.LessThan(.01f));
             Assert.That(s.News.SelectedId, Is.EqualTo(Id));
             Assert.That(s.Article.ShownState, Is.EqualTo(ArticlePanel.Mode.Unavailable)); // no gateway settings
+        }
+
+        [Test]
+        public void ArticleClient_request_that_throws_before_sending_fails_at_once()
+        {
+            // UnityWebRequest.Get throws on a null address, standing in for a send that throws synchronously (Android's
+            // "Insecure connection not allowed"): the coroutine must end through failed, never leave the panel loading.
+            int done = 0, failed = 0;
+            LogAssert.Expect(LogType.Warning, new Regex(@"^\[ArticleClient\] Article request not sent: "));
+            var run = ArticleClient.Fetch(null, "test-only", _ => done++, () => failed++);
+
+            Assert.That(run.MoveNext(), Is.False);
+            Assert.That(failed, Is.EqualTo(1));
+            Assert.That(done, Is.EqualTo(0));
         }
 
         [Test]
