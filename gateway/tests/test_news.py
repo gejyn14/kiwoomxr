@@ -253,3 +253,44 @@ async def test_feed_reads_disconnected_once_the_last_success_is_older_than_three
     obs = svc.observation("c")
     assert obs.state == DataState.DISCONNECTED and obs.reason == "NEWS_REFRESH_OVERDUE"
     assert {i.title for i in obs.value.items} == {"A1", "B1"}
+
+
+def test_rss_items_keep_link_and_id():
+    items = news.parse_rss((FIXTURES / "rss_hankyung.xml").read_bytes(), "한국경제")
+    first = items[0]
+    assert first.url == "https://www.hankyung.com/article/202610279079i"
+    assert first.id == news.item_id(first.url) and len(first.id) == 16
+
+
+def test_rss_item_without_https_link_has_no_id():
+    items = news.parse_rss(rss_xml(["제목"]), "한국경제")
+    assert items[0].id is None and items[0].url is None
+
+
+@pytest.mark.parametrize("link", ["http://www.hankyung.com/a", "https://evil.example/a", "javascript:alert(1)"])
+def test_rss_link_must_be_https_on_a_known_host(link):
+    xml = (f"<rss><channel><item><title>t</title><link>{link}</link>"
+           "<pubDate>Tue, 27 Oct 2026 23:24:18 +0900</pubDate></item></channel></rss>").encode()
+    item = news.parse_rss(xml, "x")[0]
+    assert item.id is None and item.url is None
+
+
+def test_dart_items_link_to_the_filing_viewer():
+    item = news.parse_dart(DART_OK, "005930")[0]
+    assert item.url == "https://dart.fss.or.kr/dsaf001/main.do?rcpNo=20261026000017"
+    assert item.id == news.item_id(item.url)
+
+
+def test_dart_row_with_malformed_rcept_no_has_no_id():
+    rows = {"list": [{**DART_OK["list"][0], "rcept_no": "../x"}]}
+    item = news.parse_dart(rows, "005930")[0]
+    assert item.id is None and item.url is None
+
+
+async def test_find_returns_the_current_item_by_id():
+    svc = service(Net(dart=DART_OK))
+    await svc.poll()
+    target = news.merge_items(svc.items.values())[0]
+    assert target.id is not None
+    assert svc.find(target.id) == target
+    assert svc.find("0" * 16) is None

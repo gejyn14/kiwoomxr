@@ -208,6 +208,8 @@ class NewsItem(Contract):
     published_at: datetime
     mentions: tuple[str, ...]
     filing_type: str | None = None
+    id: str | None = Field(default=None, pattern=r"^[0-9a-f]{16}$")
+    url: str | None = Field(default=None, max_length=500, pattern=r"^https://")
 
     @field_validator("published_at")
     @classmethod

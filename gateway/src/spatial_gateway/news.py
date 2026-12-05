@@ -1,6 +1,7 @@
 """News panel source: OpenDART filings plus securities RSS headlines."""
 
 import asyncio
+import hashlib
 import html
 import inspect
 import logging
@@ -50,6 +51,20 @@ USER_AGENT = "Mozilla/5.0 (compatible; kiwoomxr-gateway)"
 _TAG = re.compile(r"<[^>]*>")
 _SPACE = re.compile(r"\s+")
 _BRACKET = re.compile(r"\[([^\]]+)\]")
+_RCEPT_NO = re.compile(r"^\d{14}$")
+DART_VIEWER_URL = "https://dart.fss.or.kr/dsaf001/main.do?rcpNo="
+
+
+def item_id(url: str) -> str:
+    return hashlib.sha1(url.encode()).hexdigest()[:16]
+
+
+def article_url(raw: str | None) -> str | None:
+    """Only https links on a feed host we know are kept; anything else is no link."""
+    link = (raw or "").strip()
+    if len(link) > 500 or not link.startswith("https://"):
+        return None
+    return link if urlparse(link).hostname in FEED_LABELS else None
 
 
 def clean_title(raw: str) -> str:
@@ -70,8 +85,10 @@ def parse_rss(xml: bytes, source: str) -> list[NewsItem]:
             published = parsedate_to_datetime((node.findtext("pubDate") or "").strip())
             if published.tzinfo is None:
                 published = published.replace(tzinfo=KST)
+            url = article_url(node.findtext("link"))
             items.append(NewsItem(kind="NEWS", source=source[:40], title=title,
-                                  published_at=published.astimezone(KST), mentions=mentions_of(title)))
+                                  published_at=published.astimezone(KST), mentions=mentions_of(title),
+                                  id=item_id(url) if url else None, url=url))
         except (ValueError, TypeError):
             continue
     return items
@@ -84,8 +101,11 @@ def parse_dart(data: dict, code: str) -> list[NewsItem]:
             name = row["report_nm"]
             published = datetime.strptime(row["rcept_dt"], "%Y%m%d").replace(tzinfo=KST)
             tag = _BRACKET.search(name)
+            rcept_no = str(row.get("rcept_no") or "")
+            url = DART_VIEWER_URL + rcept_no if _RCEPT_NO.match(rcept_no) else None
             items.append(NewsItem(kind="FILING", source="DART", title=clean_title(name), published_at=published,
-                                  mentions=(code,), filing_type=tag.group(1) if tag else None))
+                                  mentions=(code,), filing_type=tag.group(1) if tag else None,
+                                  id=item_id(url) if url else None, url=url))
         except (KeyError, ValueError, TypeError):
             continue
     return items
@@ -170,6 +190,9 @@ class NewsService:
             if do_dart:
                 next_dart = now + DART_PERIOD
             await self.sleep(max(1.0, (min(next_rss, next_dart) - self.clock()).total_seconds()))
+
+    def find(self, item_id: str) -> NewsItem | None:
+        return next((i for i in merge_items(self.items.values()) if i.id == item_id), None)
 
     def observation(self, cid: str) -> Observation[NewsFeed]:
         merged = merge_items(self.items.values())
