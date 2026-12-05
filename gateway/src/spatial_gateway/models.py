@@ -228,3 +228,15 @@ class NewsFeed(Contract):
         if times != sorted(times, reverse=True):
             raise ValueError("News must be newest first")
         return self
+
+
+class Article(Contract):
+    id: str = Field(pattern=r"^[0-9a-f]{16}$")
+    kind: Literal["NEWS", "FILING"]
+    source: str = Field(max_length=40)
+    title: str = Field(min_length=1, max_length=200)
+    published_at: datetime
+    url: str = Field(max_length=500, pattern=r"^https://")
+    filing_type: str | None = None
+    paragraphs: tuple[str, ...] = Field(max_length=40)
+    state: Literal["LIVE", "BODY_UNAVAILABLE", "FILING"]

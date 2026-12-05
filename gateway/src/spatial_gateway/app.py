@@ -15,6 +15,7 @@ from starlette.datastructures import Headers
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .account import AccountService
+from .article import ArticleService
 from .capabilities import HubMarket
 from .kiwoom.auth import TokenProvider
 from .kiwoom.realtime import KiwoomRealtime
@@ -22,7 +23,7 @@ from .kiwoom.rest import KiwoomRest
 from .kiwoom.values import KST
 from .market.hub import MarketHub
 from .market.session import Market, realtime_item
-from .models import ACCOUNT, NEWS, CandleSeries, Observation, OrderBook, Quote
+from .models import ACCOUNT, NEWS, Article, CandleSeries, Observation, OrderBook, Quote
 from .news import NewsService
 from .settings import Settings
 from .guard import PairingGuard, client_key
@@ -135,6 +136,7 @@ def create_app(settings: Settings | None = None, *, hub: MarketHub | None = None
             hub.account = AccountService(rest, _now, last_price=hub.last_price,
                                          notify=lambda: hub._notify(ACCOUNT))
             hub.news = NewsService(client, settings, _now, lambda: hub._notify(NEWS))
+            hub.article = ArticleService(client, hub.news, _now)
             # Realtime starts first and never waits for REST seeding; a slow REST only delays history.
             broker = asyncio.create_task(realtime.run())
             broker.add_done_callback(_broker_done)
@@ -194,6 +196,13 @@ def create_app(settings: Settings | None = None, *, hub: MarketHub | None = None
     @app.get("/v1/market/{code}/orderbook", response_model=Observation[OrderBook], dependencies=paired)
     async def orderbook(code: InstrumentCode, x_correlation_id: CorrelationHeader = None):
         return await provider.orderbook(code, str(x_correlation_id or uuid4()))
+
+    @app.get("/v1/news/{item_id}/article", response_model=Article, dependencies=paired)
+    async def news_article(item_id: Annotated[str, Path(pattern=r"^[0-9a-f]{16}$")]):
+        article = await hub.article.get(item_id) if hub.article is not None else None
+        if article is None:
+            return JSONResponse(status_code=404, content={"error": "NOT_FOUND"})
+        return article
 
     @app.websocket("/v1/stream")
     async def stream(websocket: WebSocket):

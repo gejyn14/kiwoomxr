@@ -25,6 +25,7 @@ from .session import Market, active_market
 
 if TYPE_CHECKING:  # services import the hub's packages; avoid a runtime cycle
     from spatial_gateway.account import AccountService
+    from spatial_gateway.article import ArticleService
     from spatial_gateway.news import NewsService
 
 log = logging.getLogger(__name__)
@@ -111,6 +112,7 @@ class MarketHub:
         # Attached by the app; they notify subscribers with the "ACCOUNT" / "NEWS" subject keys.
         self.account: "AccountService | None" = None
         self.news: "NewsService | None" = None
+        self.article: "ArticleService | None" = None
         self._connected = False
         self._reason: str | None = "KIWOOM_CONNECTING"
 
