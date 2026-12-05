@@ -12,22 +12,32 @@ namespace SpatialTrading.Components
     /// The number of rows follows the panel height; pass <see cref="RowsFor"/> as the max to <see cref="NewsView.Rank"/>.
     /// The header carries <see cref="NewsView.Status"/> so an unavailable feed reads differently from an empty one; a label
     /// too long for the room beside the title takes a second header line rather than being cut short.
+    /// Each row is one button (poke or ray) that asks for its article; a row without an id (no link) is not interactable.
+    /// The row whose article is open carries the selected-row tint (as in 관심종목). Rows end above the resize handle's
+    /// grab square.
     /// </summary>
     public sealed class NewsPanel : HoloPanel
     {
         private const float Pitch = 60f;
         private const float TagW = 84f; // "연합뉴스" at 16 mm plus chip margins
         private const float HeadlineSize = 18f;
+        /// <summary>Gap under each row button: a 56 mm target on the 60 mm pitch.</summary>
+        private const float RowGap = 4f;
 
         [SerializeField] private TextMeshProUGUI _title;
         [SerializeField] private TextMeshProUGUI _status;
         [SerializeField] private TextMeshProUGUI _empty;
         [SerializeField] private RectTransform _rowsRoot;
         private readonly List<Row> _rows = new List<Row>();
+        private float _rowsTop;
+        private int _shown;
+        private string _selectedId;
 
         private sealed class Row
         {
-            public RectTransform Root;
+            public NewsRowView View;
+            public Button Button;
+            public SpatialCardGraphic Card;
             public SpatialCardGraphic TagChip;
             public TextMeshProUGUI Tag;
             public TextMeshProUGUI Time;
@@ -37,11 +47,45 @@ namespace SpatialTrading.Components
 
         private const float StatusLineH = 26f; // 16 mm line box
 
+        /// <summary>A row with an article id was pressed (poke, ray or the editor mouse via <see cref="TryRowAt"/>).</summary>
+        public event Action<NewsRowView> ArticleRequested;
+
+        /// <summary>The id of the highlighted row (the open article), or null.</summary>
+        public string SelectedId => _selectedId;
+
         /// <summary>How many rows fit a panel of this size (at least 1) when the status shares the title line; a
         /// two-line header shows one fewer when the rows would not fit.</summary>
         public static int RowsFor(PanelRect rect) => RowsBelow(HoloStyle.SizeFor(rect).y, BodyTop);
 
-        private static int RowsBelow(float height, float top) => Math.Max(1, Mathf.FloorToInt((height - top - Top) / Pitch));
+        // The last row button ends above the resize handle's grab square.
+        private static int RowsBelow(float height, float top) =>
+            Math.Max(1, Mathf.FloorToInt((height - top - HoloStyle.HandleClearMm + RowGap) / Pitch));
+
+        /// <summary>Highlights the row of this article id (null clears); rows keep it across renders.</summary>
+        public void SetSelected(string id)
+        {
+            _selectedId = id;
+            for (var i = 0; i < _shown && i < _rows.Count; i++) Paint(_rows[i]);
+        }
+
+        /// <summary>The interactable row whose button contains <paramref name="world"/> (a point on or just behind the panel).</summary>
+        public bool TryRowAt(Vector3 world, out NewsRowView row)
+        {
+            row = null;
+            if (_shown == 0) return false;
+            var r = Root.rect;
+            var local = Root.InverseTransformPoint(world);
+            float x = local.x - r.xMin, fromTop = r.yMax - local.y;
+            if (x < Pad || x > r.width - Pad) return false;
+            var offset = fromTop - _rowsTop;
+            if (offset < 0f) return false;
+            var i = Mathf.FloorToInt(offset / Pitch);
+            if (i < 0 || i >= _shown || offset - i * Pitch > Pitch - RowGap) return false;
+            row = _rows[i].View;
+            if (row?.Id != null) return true;
+            row = null;
+            return false;
+        }
 
         protected override void Build()
         {
@@ -89,26 +133,40 @@ namespace SpatialTrading.Components
             }
             Holo.Place(_rowsRoot, 0f, 0f, w, h);
             EnsureRows(shown);
+            _rowsTop = y;
+            _shown = shown;
             for (var i = 0; i < shown; i++) LayoutRow(_rows[i], rows[i], y + i * Pitch, inner, i < shown - 1);
-            for (var k = shown; k < _rows.Count; k++) Holo.Show(_rows[k].Root, false);
+            for (var k = shown; k < _rows.Count; k++) { _rows[k].View = null; Holo.Show(_rows[k].Button, false); }
         }
 
-        private static void LayoutRow(Row row, NewsRowView view, float y, float inner, bool separator)
+        private void Paint(Row row)
         {
-            Holo.Show(row.Root, true);
-            Holo.Place(row.Root, Pad, y, inner, Pitch);
+            var selected = row.View?.Id != null && row.View.Id == _selectedId;
+            Holo.Paint(row.Card,
+                selected ? HoloStyle.Alpha(HoloStyle.Cyan, .14f) : Color.clear,
+                selected ? HoloStyle.BrightCyan : Color.clear,
+                selected ? HoloStyle.SelectedLineWidth : 1.5f);
+        }
+
+        private void LayoutRow(Row row, NewsRowView view, float y, float inner, bool separator)
+        {
+            row.View = view;
+            Holo.Show(row.Button, true);
+            row.Button.interactable = view.Id != null;
+            Holo.Place(row.Button, Pad, y, inner, Pitch - RowGap);
+            Paint(row);
             var accent = view.IsFiling ? HoloStyle.Amber : HoloStyle.Cyan;
             Holo.Paint(row.TagChip, HoloStyle.Alpha(accent, view.IsFiling ? .16f : .06f), HoloStyle.Alpha(accent, view.IsFiling ? .9f : .45f), 1.5f);
-            Holo.Place(row.TagChip, 0f, 2f, TagW, 26f);
+            Holo.Place(row.TagChip, 4f, 2f, TagW, 26f);
             row.Tag.text = view.Tag;
             row.Tag.color = view.IsFiling ? HoloStyle.Amber : HoloStyle.Cyan;
-            Holo.Place(row.Time, 0f, 30f, TagW, Holo.LineHeight(HoloStyle.MinText) - 4f);
+            Holo.Place(row.Time, 4f, 30f, TagW, Holo.LineHeight(HoloStyle.MinText) - 4f);
             row.Time.text = view.TimeText;
             var headlineH = 2 * Holo.LineHeight(HeadlineSize) - 4f;
-            Holo.Place(row.Headline, TagW + 10f, 0f, inner - TagW - 10f, headlineH);
+            Holo.Place(row.Headline, TagW + 14f, 0f, inner - TagW - 18f, headlineH);
             row.Headline.text = view.Title;
             Holo.Show(row.Separator, separator);
-            Holo.Place(row.Separator, 0f, Pitch - 3f, inner, 1f);
+            Holo.Place(row.Separator, 0f, Pitch - RowGap + 1f, inner, 1f);
         }
 
         private void EnsureRows(int count)
@@ -117,7 +175,8 @@ namespace SpatialTrading.Components
                 for (var k = _rowsRoot.childCount - 1; k >= 0; k--) Holo.Destroy(_rowsRoot.GetChild(k).gameObject);
             while (_rows.Count < count)
             {
-                var root = Holo.Node(_rowsRoot, "Item");
+                var button = Holo.Button(_rowsRoot, "News row");
+                var root = button.transform;
                 var chip = Holo.Card(root, "Tag Chip", Color.clear, HoloStyle.Cyan, 1.5f, 5f);
                 var tag = Holo.Text(chip.transform, "Tag", Font, HoloStyle.MinText, HoloStyle.Cyan, TextAlignmentOptions.Midline);
                 Holo.Stretch(tag);
@@ -126,15 +185,18 @@ namespace SpatialTrading.Components
                 headline.textWrappingMode = TextWrappingModes.Normal;
                 headline.maxVisibleLines = 2;
                 headline.lineSpacing = -8f;
-                _rows.Add(new Row
+                var row = new Row
                 {
-                    Root = root,
+                    Button = button,
+                    Card = (SpatialCardGraphic)button.targetGraphic,
                     TagChip = chip,
                     Tag = tag,
                     Time = Holo.Text(root, "Time", Font, HoloStyle.MinText, HoloStyle.Muted, TextAlignmentOptions.TopLeft, true),
                     Headline = headline,
                     Separator = Holo.Bar(root, "Separator", HoloStyle.Alpha(HoloStyle.Cyan, .12f)),
-                });
+                };
+                Holo.OnClick(button, () => { if (row.View?.Id != null) ArticleRequested?.Invoke(row.View); });
+                _rows.Add(row);
             }
         }
     }

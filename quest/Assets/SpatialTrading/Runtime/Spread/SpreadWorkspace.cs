@@ -59,6 +59,7 @@ namespace SpatialTrading.Spread
         private const int SettleFrames = 10;
         private int _stillFrames;
         private bool _started;
+        private readonly LatestRequest _articleRequest = new LatestRequest();
 
         private enum MouseDrag { None, Move, Resize, Spin, Icon }
         private MouseDrag _drag;
@@ -153,6 +154,12 @@ namespace SpatialTrading.Spread
                     case OrderPanel order:
                         order.TypeChosen += ChooseType;
                         order.PrepareRequested += Prepare;
+                        break;
+                    case NewsPanel news:
+                        news.ArticleRequested += OpenArticle;
+                        break;
+                    case ArticlePanel article:
+                        article.OpenOriginalRequested += OpenOriginal;
                         break;
                 }
             }
@@ -407,6 +414,7 @@ namespace SpatialTrading.Spread
                 _ticket.Cancel();
                 _preview = null;
             }
+            if (id == PanelId.Article) CloseArticle();
             var panel = Panel(id);
             if (panel != null) panel.FlyAway(direction);
             LayoutChanged?.Invoke();
@@ -435,16 +443,25 @@ namespace SpatialTrading.Spread
             return rect;
         }
 
-        /// <summary>트레이더 기본: every panel back, default sizes and places. (Play mode only; Unity also calls Reset in edit mode.)</summary>
+        /// <summary>트레이더 기본: every panel back, default sizes and places; the article panel closes (it is not part of the
+        /// default spread). Only once started: Unity also calls Reset in edit mode, where Start never runs.</summary>
         public void Reset()
         {
-            if (!Application.isPlaying || !_started) return;
+            if (!_started) return;
             var dismissed = new HashSet<PanelId>(_layout.Dismissed);
             _layout.Reset();
             _free.Clear();
+            CloseArticle();
             foreach (var panel in _panels)
             {
                 if (panel == null) continue;
+                if (_layout.IsDismissed(panel.Id))
+                {
+                    // Default-dismissed (the article): gone at once, no flight.
+                    panel.Settle();
+                    panel.gameObject.SetActive(false);
+                    continue;
+                }
                 if (dismissed.Contains(panel.Id) || !panel.gameObject.activeSelf)
                 {
                     PlaceAt(panel, false);
@@ -472,6 +489,79 @@ namespace SpatialTrading.Spread
                 PlaceAt(panel, animate);
             RenderPanel(id);
             LayoutChanged?.Invoke();
+        }
+
+        // ---------- article ----------
+
+        /// <summary>A headline was tapped: opens the article panel (first beside 뉴스, on its plane and at its yaw; an open
+        /// one keeps its place), shows "loading", highlights the row and fetches the article. Only the latest request's reply
+        /// is shown; with no gateway settings the panel says the body is unavailable at once.</summary>
+        public void OpenArticle(NewsRowView row)
+        {
+            if (row?.Id == null) return;
+            var panel = Panel(PanelId.Article);
+            if (panel == null || !(panel.Content is ArticlePanel article)) return;
+            if (_layout.IsDismissed(PanelId.Article))
+            {
+                PlaceArticleBesideNews();
+                PlaceAt(panel, false);
+                panel.Appear();
+                LayoutChanged?.Invoke();
+            }
+            var rect = _layout[PanelId.Article];
+            article.ShowLoading(row, rect);
+            if (Panel(PanelId.News)?.Content is NewsPanel news) news.SetSelected(row.Id);
+            // A reply for an earlier ticket is dropped (the request itself runs to its end so it is disposed).
+            var ticket = _articleRequest.Next();
+            Uri uri = null;
+            if (MarketDataSession.TryGatewaySettings(out var stream, out var token))
+            {
+                try { uri = GatewayStreamContract.ArticleUri(stream, row.Id); }
+                catch (ArgumentException) { } // not a well-formed id or stream address: unavailable
+            }
+            if (uri == null)
+            {
+                article.ShowUnavailable(row, _layout[PanelId.Article]);
+                return;
+            }
+            StartCoroutine(ArticleClient.Fetch(uri, token,
+                doc =>
+                {
+                    if (!_articleRequest.IsCurrent(ticket)) return;
+                    article.Show(doc, _layout[PanelId.Article]);
+                },
+                () =>
+                {
+                    if (!_articleRequest.IsCurrent(ticket)) return;
+                    article.ShowUnavailable(row, _layout[PanelId.Article]);
+                }));
+        }
+
+        /// <summary>Un-dismisses the article as a floating panel just right of 뉴스: same plane (so the same scale), same yaw and
+        /// pitch, centres apart by half of each width. Never placed by the grid (its default cell lies outside it).</summary>
+        private void PlaceArticleBesideNews()
+        {
+            PoseFor(PanelId.News, out var newsAt, out var newsRot);
+            var newsRect = _layout[PanelId.News];
+            float yaw = 0f, pitch = 0f;
+            if (_layout.IsFloating(PanelId.News) && _free.TryGetValue(PanelId.News, out var f)) { yaw = f.yawDeg; pitch = f.pitchDeg; }
+            _layout.Restore(PanelId.Article);
+            var rect = _layout.Float(PanelId.Article, newsRect.Plane);
+            var half = (HoloStyle.SizeFor(newsRect).x + HoloStyle.SizeFor(rect).x) * .5f * .001f * SpreadLayout.ScaleFor(newsRect.Plane);
+            var world = newsAt + newsRot * Vector3.right * half;
+            _free[PanelId.Article] = (Quaternion.Inverse(_originRotation) * (world - _originPosition), yaw, pitch, false);
+        }
+
+        /// <summary>The article closed (thrown, ×, or reset): drop any reply in flight and clear the headline highlight.</summary>
+        private void CloseArticle()
+        {
+            _articleRequest.Next();
+            if (Panel(PanelId.News)?.Content is NewsPanel news) news.SetSelected(null);
+        }
+
+        private static void OpenOriginal(string url)
+        {
+            if (GatewayStreamContract.AllowedArticleUrl(url)) Application.OpenURL(url);
         }
 
         // ---------- data ----------
@@ -568,6 +658,13 @@ namespace SpatialTrading.Spread
                         news.Render(NewsView.Rank(feed, code, NowKst, NewsPanel.RowsFor(rect)), NewsView.Status(feed), rect);
                         break;
                     }
+                    case ArticlePanel article:
+                    {
+                        // The panel holds its own state (loading, article, unavailable) and page; a resize re-lays it out.
+                        if (Same(article.Version, article.Page, rect)) break;
+                        article.Relayout(rect);
+                        break;
+                    }
                     case BalancePanel balance:
                     {
                         var account = _market.Balance();
@@ -654,8 +751,12 @@ namespace SpatialTrading.Spread
                     // A click on 관심종목 picks the row under the press point (the body collider sits just behind the canvas).
                     InstrumentRef row = null;
                     var picked = click && _dragPanel.Content is WatchlistPanel watchlist && watchlist.TryRowAt(_pressPoint, out row);
+                    // A click on 뉴스 opens the headline under the press point.
+                    NewsRowView headline = null;
+                    var tapped = click && _dragPanel.Content is NewsPanel news && news.TryRowAt(_pressPoint, out headline);
                     _dragPanel.EndMove();
                     if (picked) SelectInstrument(row);
+                    if (tapped) OpenArticle(headline);
                     break;
                 }
                 case MouseDrag.Resize: _dragPanel.EndResize(); break;

@@ -1,0 +1,196 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using NUnit.Framework;
+using SpatialTrading.Components;
+using SpatialTrading.Domain;
+using SpatialTrading.Market;
+using SpatialTrading.Spread;
+using UnityEngine;
+using UnityEngine.UI;
+using Object = UnityEngine.Object;
+
+namespace SpatialTrading.Tests
+{
+    /// <summary>
+    /// Unity-only (GameObjects, uGUI): run by the Unity test runner, excluded from tests/Domain/Domain.Tests.csproj.
+    /// </summary>
+    public sealed class ArticleFlowTests
+    {
+        private const string Id = "0123456789abcdef";
+        private readonly List<Object> _made = new List<Object>();
+        private string _token, _url;
+
+        [SetUp]
+        public void SetUp()
+        {
+            // No gateway settings for these tests: OpenArticle must go straight to "unavailable", never to the network.
+            _token = Environment.GetEnvironmentVariable(MarketDataSession.EditorTokenVariable);
+            _url = Environment.GetEnvironmentVariable(MarketDataSession.EditorUrlVariable);
+            Environment.SetEnvironmentVariable(MarketDataSession.EditorTokenVariable, "test-only");
+            Environment.SetEnvironmentVariable(MarketDataSession.EditorUrlVariable, null);
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            Environment.SetEnvironmentVariable(MarketDataSession.EditorTokenVariable, _token);
+            Environment.SetEnvironmentVariable(MarketDataSession.EditorUrlVariable, _url);
+            foreach (var o in _made) if (o != null) Object.DestroyImmediate(o);
+            _made.Clear();
+        }
+
+        private T Content<T>(string name) where T : HoloPanel
+        {
+            var go = new GameObject(name, typeof(RectTransform));
+            _made.Add(go);
+            return go.AddComponent<T>();
+        }
+
+        private static NewsRowView Row(string id) =>
+            new NewsRowView("연합뉴스", false, "헤드라인 " + (id ?? "없음"), "09:30", id, id == null ? null : "https://www.yna.co.kr/view/AKR1", null);
+
+        [Test]
+        public void NewsPanel_row_without_id_is_not_interactable()
+        {
+            var news = Content<NewsPanel>("News");
+            news.Render(new[] { Row(null), Row(Id) }, "LIVE", new PanelRect(Domain.Plane.Eye, 0, 0, 5, 11));
+            var buttons = news.GetComponentsInChildren<Button>(false).Where(b => b.name == "News row").ToArray();
+            Assert.That(buttons.Length, Is.EqualTo(2));
+            Assert.That(buttons[0].interactable, Is.False);
+            Assert.That(buttons[1].interactable, Is.True);
+            Assert.That(news.TryRowAt(buttons[0].transform.position, out _), Is.False);
+            Assert.That(news.TryRowAt(buttons[1].transform.position, out var hit), Is.True);
+            Assert.That(hit.Id, Is.EqualTo(Id));
+
+            NewsRowView requested = null;
+            news.ArticleRequested += r => requested = r;
+            buttons[1].onClick.Invoke();
+            Assert.That(requested?.Id, Is.EqualTo(Id));
+        }
+
+        [Test]
+        public void ArticlePanel_show_pages_long_body()
+        {
+            var article = Content<ArticlePanel>("Article");
+            var rect = new PanelRect(Domain.Plane.Eye, 0, 0, 6, 11);
+            article.Show(Doc(new[] { "짧은 문단." }), rect);
+            Assert.That(article.PageCount, Is.EqualTo(1));
+            Assert.That(article.PageButtonsShown, Is.False);
+            var per = article.CharsPerPage;
+            Assert.That(per, Is.GreaterThan(20));
+
+            // About one and a half pages of whole paragraphs.
+            var paragraph = new string('가', per / 4 - 1);
+            article.Show(Doc(Enumerable.Repeat(paragraph, 6).ToArray()), rect);
+            Assert.That(article.PageCount, Is.EqualTo(2));
+            Assert.That(article.PageLabel, Is.EqualTo("1/2"));
+            Assert.That(article.PageButtonsShown, Is.True);
+            article.NextPage();
+            Assert.That(article.PageLabel, Is.EqualTo("2/2"));
+            article.NextPage();
+            Assert.That(article.PageLabel, Is.EqualTo("2/2"));
+            article.PreviousPage();
+            Assert.That(article.PageLabel, Is.EqualTo("1/2"));
+        }
+
+        private static ArticleDocument Doc(IReadOnlyList<string> paragraphs) =>
+            new ArticleDocument(Id, false, "연합뉴스", "제목", DateTimeOffset.UtcNow, "https://www.yna.co.kr/view/AKR1", null,
+                paragraphs, ArticleState.Live);
+
+        private sealed class Spread
+        {
+            public SpreadWorkspace Workspace;
+            public NewsPanel News;
+            public ArticlePanel Article;
+            public SpreadPanel ArticlePanel;
+        }
+
+        private Spread Build()
+        {
+            var head = new GameObject("Head");
+            _made.Add(head);
+            head.transform.SetPositionAndRotation(new Vector3(.3f, 1.5f, -.2f), Quaternion.Euler(0f, 20f, 0f));
+            var app = new GameObject("Spread");
+            _made.Add(app);
+            var workspace = app.AddComponent<SpreadWorkspace>();
+            var news = Content<NewsPanel>("News content");
+            var article = Content<ArticlePanel>("Article content");
+            var newsPanel = Panel(PanelId.News, workspace, news);
+            var articlePanel = Panel(PanelId.Article, workspace, article);
+            articlePanel.gameObject.SetActive(false); // as the scene ships it: default-dismissed
+            workspace.Configure(head.transform, null, null, null, new[] { newsPanel, articlePanel });
+            Invoke(workspace, "Awake");
+            Invoke(workspace, "Start");
+            return new Spread { Workspace = workspace, News = news, Article = article, ArticlePanel = articlePanel };
+        }
+
+        private SpreadPanel Panel(PanelId id, SpreadWorkspace workspace, HoloPanel content)
+        {
+            var root = new GameObject("Panel " + id);
+            _made.Add(root);
+            content.transform.SetParent(root.transform, false);
+            var panel = root.AddComponent<SpreadPanel>();
+            // Only the id, owner and content: Configure's other parts (SDK grabbables, colliders) are null-safe.
+            Set(panel, "_id", id);
+            Set(panel, "_workspace", workspace);
+            Set(panel, "_content", content);
+            return panel;
+        }
+
+        private static void Set(object target, string field, object value) =>
+            target.GetType().GetField(field, BindingFlags.Instance | BindingFlags.NonPublic).SetValue(target, value);
+
+        private static void Invoke(object target, string method) =>
+            target.GetType().GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic).Invoke(target, null);
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void Workspace_open_article_floats_it_right_of_news(bool spunNews)
+        {
+            var s = Build();
+            var ws = s.Workspace;
+            if (spunNews) ws.SetSpin(PanelId.News, 55f);
+            Assert.That(ws.Layout.IsDismissed(PanelId.Article), Is.True);
+
+            ws.OpenArticle(Row(Id));
+
+            Assert.That(ws.Layout.IsDismissed(PanelId.Article), Is.False);
+            Assert.That(ws.IsFloating(PanelId.Article), Is.True);
+            Assert.That(s.ArticlePanel.gameObject.activeSelf, Is.True);
+            var newsRect = ws.Layout[PanelId.News];
+            var articleRect = ws.Layout[PanelId.Article];
+            Assert.That(articleRect.Plane, Is.EqualTo(newsRect.Plane));
+            ws.PoseFor(PanelId.News, out var newsAt, out var newsRot);
+            ws.PoseFor(PanelId.Article, out var articleAt, out var articleRot);
+            Assert.That((s.ArticlePanel.transform.position - articleAt).magnitude, Is.LessThan(1e-4f));
+
+            var scale = SpreadLayout.ScaleFor(newsRect.Plane);
+            var expected = (HoloStyle.SizeFor(newsRect).x + HoloStyle.SizeFor(articleRect).x) * .5f * .001f * scale;
+            var d = articleAt - newsAt;
+            Assert.That(Vector3.Dot(d, newsRot * Vector3.right), Is.EqualTo(expected).Within(.001f));
+            Assert.That(Vector3.Dot(d, newsRot * Vector3.up), Is.EqualTo(0f).Within(.001f));
+            Assert.That(Vector3.Dot(d, newsRot * Vector3.forward), Is.EqualTo(0f).Within(.001f));
+            Assert.That(Quaternion.Angle(articleRot, newsRot), Is.LessThan(.01f));
+            Assert.That(s.News.SelectedId, Is.EqualTo(Id));
+            Assert.That(s.Article.ShownState, Is.EqualTo(ArticlePanel.Mode.Unavailable)); // no gateway settings
+        }
+
+        [Test]
+        public void Workspace_reset_hides_article()
+        {
+            var s = Build();
+            var ws = s.Workspace;
+            ws.OpenArticle(Row(Id));
+            Assert.That(s.ArticlePanel.gameObject.activeSelf, Is.True);
+
+            ws.Reset();
+
+            Assert.That(ws.Layout.IsDismissed(PanelId.Article), Is.True);
+            Assert.That(s.ArticlePanel.gameObject.activeSelf, Is.False);
+            Assert.That(ws.Layout.IsDismissed(PanelId.News), Is.False);
+            Assert.That(s.News.SelectedId, Is.Null);
+        }
+    }
+}

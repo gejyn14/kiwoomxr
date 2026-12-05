@@ -131,6 +131,10 @@ namespace SpatialTrading.Market
 
         public static bool AllowedGateway(string address) => GatewayStreamContract.AllowedStreamAddress(address);
 
+        /// <summary>The gateway stream address and pairing token from the same settings the stream uses (see
+        /// <see cref="LoadSettings"/>); false when none are set. Never log either.</summary>
+        public static bool TryGatewaySettings(out Uri url, out string token) => LoadSettings(out url, out token);
+
         /// <summary>Editor: the process environment (<see cref="EditorTokenVariable"/>/<see cref="EditorUrlVariable"/>) when the
         /// token variable is set, otherwise EditorPrefs set from the Spatial Trading menu. Device: persistentDataPath/gateway.json.
         /// None of these is part of the build.</summary>

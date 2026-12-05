@@ -1,6 +1,6 @@
 {
   "name": "SpatialTrading.Domain.Tests",
-  "references": ["SpatialTrading.Domain", "SpatialTrading.Runtime"],
+  "references": ["SpatialTrading.Domain", "SpatialTrading.Runtime", "Unity.ugui"],
   "includePlatforms": ["Editor"],
   "optionalUnityReferences": ["TestAssemblies"],
   "overrideReferences": true,
