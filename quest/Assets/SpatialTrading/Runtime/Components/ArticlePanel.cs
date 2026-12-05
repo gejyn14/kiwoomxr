@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Globalization;
 using SpatialTrading.Domain;
 using SpatialTrading.Market;
@@ -12,9 +11,9 @@ namespace SpatialTrading.Components
     /// <summary>
     /// One news article, opened from a tapped headline. From the top: source chip and time (left of the close button),
     /// the title (22 mm, at most 3 lines), the body paragraphs of the current page, and a footer row: ◀ p/n ▶ (shown only
-    /// when there is more than one page) and 원문 열기. A page holds as many characters as the body box fits
-    /// (<see cref="CharsPerPage"/>), packed by <see cref="ArticleView.Pages"/>; a resize re-pages and keeps the page index
-    /// where it can. Honest states: loading, body unavailable, and a filing (its type line instead of a body). The footer
+    /// when there is more than one page) and 원문 열기. The body is one TMP text in overflow mode Page: TMP's own layout of
+    /// the body box decides the pages (no estimate, so nothing is cut off), re-measured on new content and on every resize,
+    /// which keeps the page index where it can. Honest states: loading, body unavailable, and a filing (its type line instead of a body). The footer
     /// ends above the resize handle's grab square; every footer button is a 55 mm target.
     /// </summary>
     public sealed class ArticlePanel : HoloPanel
@@ -46,9 +45,8 @@ namespace SpatialTrading.Components
         private ArticleDocument _doc;
         private PanelRect _rect;
         private bool _hasRect;
-        private IReadOnlyList<IReadOnlyList<string>> _pages = Array.Empty<IReadOnlyList<string>>();
         private int _page;
-        private int _charsPerPage;
+        private int _pageCount = 1;
         private int _version;
 
         /// <summary>원문 열기 was pressed; the argument is the article's address (the owner checks it before opening).</summary>
@@ -58,8 +56,7 @@ namespace SpatialTrading.Components
         /// <summary>Bumped on every Show*: with <see cref="Page"/> and the rect, the render identity of what is shown.</summary>
         public int Version => _version;
         public int Page => _page;
-        public int PageCount => _pages.Count;
-        public int CharsPerPage => _charsPerPage;
+        public int PageCount => _pageCount;
         public string PageLabel => _pageLabel != null ? _pageLabel.text : string.Empty;
         public bool PageButtonsShown => _previous != null && _previous.gameObject.activeSelf;
         /// <summary>The address 원문 열기 opens: the article's, or the headline's while loading or unavailable.</summary>
@@ -79,6 +76,7 @@ namespace SpatialTrading.Components
             _body = Holo.Text(transform, "Body", Font, BodySize, HoloStyle.Ink, TextAlignmentOptions.TopLeft);
             _body.textWrappingMode = TextWrappingModes.Normal;
             _body.paragraphSpacing = 8f;
+            _body.overflowMode = TextOverflowModes.Page; // pages by real layout: nothing is ever cut off
             _previous = FooterButton("Previous Page", "◀"); // ◀
             _next = FooterButton("Next Page", "▶");         // ▶
             _pageLabel = Holo.Text(transform, "Page", Font, HoloStyle.MinText, HoloStyle.Muted, TextAlignmentOptions.Center);
@@ -154,7 +152,7 @@ namespace SpatialTrading.Components
 
         private void Turn(int step)
         {
-            var page = Mathf.Clamp(_page + step, 0, Math.Max(0, _pages.Count - 1));
+            var page = Mathf.Clamp(_page + step, 0, _pageCount - 1);
             if (page == _page) return;
             _page = page;
             if (_hasRect) Draw();
@@ -189,43 +187,6 @@ namespace SpatialTrading.Components
             var pagerW = 2 * PageButtonW + PageLabelW + 2 * Gap;
 
             var bodyTop = BodyTop + titleH + Gap;
-            var paged = _mode == Mode.Live;
-            // First pass with one footer row to size the pages; a second row only when the pager is needed and both do not fit.
-            var twoRows = false;
-            var bodyBottom = footerBottom - FooterH - Gap;
-            if (paged)
-            {
-                Paginate(inner, bodyBottom - bodyTop);
-                if (_pages.Count > 1 && pagerW + Gap + openW > inner)
-                {
-                    twoRows = true;
-                    bodyBottom -= FooterH + Gap;
-                    Paginate(inner, bodyBottom - bodyTop);
-                }
-            }
-            else { _pages = Array.Empty<IReadOnlyList<string>>(); _page = 0; _charsPerPage = CharsFor(inner, bodyBottom - bodyTop); }
-
-            var showPager = paged && _pages.Count > 1;
-            var pagerY = footerBottom - FooterH;
-            Holo.Show(_previous, showPager);
-            Holo.Show(_next, showPager);
-            Holo.Show(_pageLabel, showPager);
-            if (showPager)
-            {
-                Holo.Place(_previous, Pad, pagerY, PageButtonW, FooterH);
-                Holo.Place(_pageLabel, Pad + PageButtonW + Gap, pagerY, PageLabelW, FooterH);
-                Holo.Place(_next, Pad + PageButtonW + Gap + PageLabelW + Gap, pagerY, PageButtonW, FooterH);
-                _pageLabel.text = (_page + 1).ToString(CultureInfo.InvariantCulture) + "/" + _pages.Count.ToString(CultureInfo.InvariantCulture);
-                _previous.interactable = _page > 0;
-                _next.interactable = _page < _pages.Count - 1;
-            }
-            else _pageLabel.text = string.Empty;
-            var openY = twoRows ? pagerY - Gap - FooterH : pagerY;
-            Holo.Place(_open, Pad + inner - Mathf.Min(openW, inner), openY, Mathf.Min(openW, inner), FooterH);
-            _open.interactable = GatewayStreamContract.AllowedArticleUrl(OriginalUrl);
-
-            // Body
-            Holo.Place(_body, Pad, bodyTop, inner, Mathf.Max(0f, bodyBottom - bodyTop));
             switch (_mode)
             {
                 case Mode.Loading: _body.color = HoloStyle.Muted; _body.text = ArticleView.Loading; break;
@@ -236,26 +197,66 @@ namespace SpatialTrading.Components
                     break;
                 case Mode.Live:
                     _body.color = HoloStyle.Ink;
-                    _body.text = _pages.Count > 0 ? string.Join("\n", _pages[_page]) : string.Empty;
+                    _body.text = string.Join("\n", _doc.Paragraphs);
                     break;
                 default: _body.text = string.Empty; break;
             }
+            // Pages come from TMP's own layout of the body box (overflow mode Page), so no text is ever cut off. First pass
+            // with one footer row; a second row only when the pager is needed and pager and 원문 열기 do not fit side by side.
+            var twoRows = false;
+            var bodyBottom = footerBottom - FooterH - Gap;
+            Measure(bodyTop, bodyBottom, inner);
+            if (_pageCount > 1 && pagerW + Gap + openW > inner)
+            {
+                twoRows = true;
+                bodyBottom -= FooterH + Gap;
+                Measure(bodyTop, bodyBottom, inner);
+            }
+            _page = Mathf.Clamp(_page, 0, _pageCount - 1);
+            _body.pageToDisplay = _page + 1;
+
+            var showPager = _pageCount > 1;
+            var pagerY = footerBottom - FooterH;
+            Holo.Show(_previous, showPager);
+            Holo.Show(_next, showPager);
+            Holo.Show(_pageLabel, showPager);
+            if (showPager)
+            {
+                Holo.Place(_previous, Pad, pagerY, PageButtonW, FooterH);
+                Holo.Place(_pageLabel, Pad + PageButtonW + Gap, pagerY, PageLabelW, FooterH);
+                Holo.Place(_next, Pad + PageButtonW + Gap + PageLabelW + Gap, pagerY, PageButtonW, FooterH);
+                _pageLabel.text = (_page + 1).ToString(CultureInfo.InvariantCulture) + "/" + _pageCount.ToString(CultureInfo.InvariantCulture);
+                _previous.interactable = _page > 0;
+                _next.interactable = _page < _pageCount - 1;
+            }
+            else _pageLabel.text = string.Empty;
+            var openY = twoRows ? pagerY - Gap - FooterH : pagerY;
+            Holo.Place(_open, Pad + inner - Mathf.Min(openW, inner), openY, Mathf.Min(openW, inner), FooterH);
+            _open.interactable = GatewayStreamContract.AllowedArticleUrl(OriginalUrl);
         }
 
-        /// <summary>Characters per page for a body box: whole lines × characters per line at <see cref="BodySize"/>. At
-        /// least one line, so a long title on the smallest panel never pages the body a character at a time.</summary>
-        private static int CharsFor(float bodyW, float bodyH)
+        /// <summary>Places the body box (at least one line tall) and lays its text out now to count TMP's pages.</summary>
+        private void Measure(float bodyTop, float bodyBottom, float inner)
         {
-            var lines = Math.Max(1, Mathf.FloorToInt(Mathf.Max(0f, bodyH) / Holo.LineHeight(BodySize)));
-            var perLine = Mathf.FloorToInt(Mathf.Max(0f, bodyW) / (BodySize * 0.55f));
-            return Math.Max(1, lines * perLine);
+            Holo.Place(_body, Pad, bodyTop, inner, Mathf.Max(Holo.LineHeight(BodySize), bodyBottom - bodyTop));
+            _body.pageToDisplay = 1;
+            _body.ForceMeshUpdate(true, true);
+            _pageCount = Math.Max(1, _body.textInfo.pageCount);
         }
 
-        private void Paginate(float bodyW, float bodyH)
+        /// <summary>The characters TMP laid out on page <paramref name="page"/> (0-based), by each character's own page
+        /// number, which is what Page mode shows (the page ranges in textInfo.pageInfo overshoot into the next line).</summary>
+        public string PageText(int page)
         {
-            _charsPerPage = CharsFor(bodyW, bodyH);
-            _pages = ArticleView.Pages(_doc.Paragraphs, _charsPerPage);
-            _page = Mathf.Clamp(_page, 0, Math.Max(0, _pages.Count - 1));
+            var info = _body != null ? _body.textInfo : null;
+            if (info == null || page < 0 || page >= _pageCount) return string.Empty;
+            var sb = new System.Text.StringBuilder();
+            for (var i = 0; i < info.characterCount; i++)
+            {
+                var c = info.characterInfo[i];
+                if (c.pageNumber == page) sb.Append(_body.text, c.index, c.stringLength);
+            }
+            return sb.ToString();
         }
 
         private static string TimeText(DateTimeOffset at)

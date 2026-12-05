@@ -43,8 +43,12 @@ namespace SpatialTrading.Tests
 
         private T Content<T>(string name) where T : HoloPanel
         {
+            // Under a world-space canvas, as in the scene: TMP lays text out (and counts pages) only inside a Canvas.
+            var canvas = new GameObject(name + " Canvas", typeof(RectTransform), typeof(Canvas));
+            _made.Add(canvas);
+            canvas.GetComponent<Canvas>().renderMode = RenderMode.WorldSpace;
             var go = new GameObject(name, typeof(RectTransform));
-            _made.Add(go);
+            go.transform.SetParent(canvas.transform, false);
             return go.AddComponent<T>();
         }
 
@@ -78,22 +82,43 @@ namespace SpatialTrading.Tests
             article.Show(Doc(new[] { "짧은 문단." }), rect);
             Assert.That(article.PageCount, Is.EqualTo(1));
             Assert.That(article.PageButtonsShown, Is.False);
-            var per = article.CharsPerPage;
-            Assert.That(per, Is.GreaterThan(20));
 
-            // About one and a half pages of whole paragraphs.
-            var paragraph = new string('가', per / 4 - 1);
-            article.Show(Doc(Enumerable.Repeat(paragraph, 6).ToArray()), rect);
-            Assert.That(article.PageCount, Is.EqualTo(2));
-            Assert.That(article.PageLabel, Is.EqualTo("1/2"));
+            article.Show(Doc(KoreanBody()), rect);
+            var n = article.PageCount;
+            Assert.That(n, Is.GreaterThanOrEqualTo(2));
+            Assert.That(article.PageLabel, Is.EqualTo("1/" + n));
             Assert.That(article.PageButtonsShown, Is.True);
             article.NextPage();
-            Assert.That(article.PageLabel, Is.EqualTo("2/2"));
-            article.NextPage();
-            Assert.That(article.PageLabel, Is.EqualTo("2/2"));
+            Assert.That(article.PageLabel, Is.EqualTo("2/" + n));
+            for (var i = 0; i < n + 2; i++) article.NextPage();
+            Assert.That(article.PageLabel, Is.EqualTo(n + "/" + n));
             article.PreviousPage();
-            Assert.That(article.PageLabel, Is.EqualTo("1/2"));
+            Assert.That(article.PageLabel, Is.EqualTo((n - 1) + "/" + n));
         }
+
+        [TestCase(6, 11)]
+        [TestCase(5, 6)]
+        public void ArticlePanel_pages_cover_the_whole_korean_body(int width, int height)
+        {
+            // The project's Korean face, as a throwaway in-memory TMP asset (the tracked Generated/NotoSansKR.asset is not
+            // touched): the pages must hold real Hangul advances, not the test default font's.
+            var source = UnityEditor.AssetDatabase.LoadAssetAtPath<Font>("Assets/SpatialTrading/Fonts/NotoSansKR-Regular.otf");
+            Assert.That(source, Is.Not.Null);
+            var font = TMPro.TMP_FontAsset.CreateFontAsset(source);
+            _made.Add(font);
+            var article = Content<ArticlePanel>("Article");
+            article.Configure(font);
+            var body = KoreanBody();
+            article.Show(Doc(body), new PanelRect(Domain.Plane.Eye, 0, 0, width, height));
+            Assert.That(article.PageCount, Is.GreaterThanOrEqualTo(2));
+            var shown = string.Concat(Enumerable.Range(0, article.PageCount).Select(article.PageText));
+            string Squash(string t) => new string(t.Where(c => !char.IsWhiteSpace(c)).ToArray());
+            Assert.That(Squash(shown), Is.EqualTo(Squash(string.Concat(body))), "every character appears on some page, once");
+        }
+
+        /// <summary>3,000 '가' in words of five, across six paragraphs.</summary>
+        private static string[] KoreanBody() =>
+            Enumerable.Range(0, 6).Select(_ => string.Join(" ", Enumerable.Repeat("가가가가가", 100))).ToArray();
 
         private static ArticleDocument Doc(IReadOnlyList<string> paragraphs) =>
             new ArticleDocument(Id, false, "연합뉴스", "제목", DateTimeOffset.UtcNow, "https://www.yna.co.kr/view/AKR1", null,
