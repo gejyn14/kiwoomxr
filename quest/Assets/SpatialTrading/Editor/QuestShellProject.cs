@@ -219,6 +219,8 @@ namespace SpatialTrading.Editor
             var dock = BuildDock(workspace, eye);
             workspace.Configure(head, eye, market, tray, panels, dock);
             BuildTray(tray, workspace, eye);
+            // Default-dismissed panels (the article) are saved hidden; the runtime shows them on demand.
+            foreach (var panel in panels) if (layout.IsDismissed(panel.Id)) panel.gameObject.SetActive(false);
 
             // TraderSpread replaces the picker shell scene and is the only build scene; the old scripts stay until their own
             // cleanup. Only that one retired scene is removed: any other scene in the folder is someone's work and is kept.
@@ -229,7 +231,7 @@ namespace SpatialTrading.Editor
                 throw new BuildFailedException("Could not save Trader Spread scene.");
             EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
             AssetDatabase.SaveAssets();
-            Debug.Log("[M1] Trader Spread scene generated: 6 grabbable panels (watchlist, chart, order book, news, balance on the eye plane; order on the hand plane), palm tray, vendor poke/ray/grab interactors.");
+            Debug.Log("[M1] Trader Spread scene generated: " + panels.Length + " grabbable panels (watchlist, chart, order book, news, balance on the eye plane; order on the hand plane; the article saved hidden, opened beside news), palm tray, vendor poke/ray/grab interactors.");
         }
 
         /// <summary>
@@ -269,6 +271,7 @@ namespace SpatialTrading.Editor
                 case PanelId.Order: content = holo.AddComponent<OrderPanel>(); break;
                 case PanelId.Watchlist: content = holo.AddComponent<WatchlistPanel>(); break;
                 case PanelId.Chart: content = holo.AddComponent<ChartPanel>(); break;
+                case PanelId.Article: content = holo.AddComponent<ArticlePanel>(); break;
                 default: throw new BuildFailedException("No panel content for " + id);
             }
             content.Configure(_font); // fixed children are saved with the scene, so Validate can measure them
@@ -360,10 +363,12 @@ namespace SpatialTrading.Editor
         }
 
         /// <summary>Whether the 55 mm spin grab square of a default eye-plane panel, at the given side, overlaps another
-        /// default eye-plane panel or the dock (at its widest). Workspace metres.</summary>
+        /// default eye-plane panel or the dock (at its widest). Workspace metres. Default-dismissed panels (the article)
+        /// never sit at their default rect, so they neither test nor count as neighbours.</summary>
         private static bool SpinSquareHitsOthers(PanelId id, PanelRect rect, bool below, bool right)
         {
-            if (rect.Plane != SpatialTrading.Domain.Plane.Eye) return false;
+            var layout = SpreadLayout.TraderDefault();
+            if (rect.Plane != SpatialTrading.Domain.Plane.Eye || layout.IsDismissed(id)) return false;
             var cell = SpreadLayout.CellMetersFor(rect.Plane);
             var centre = SpreadWorkspace.LocalCenter(rect);
             var size = HoloStyle.SizeFor(rect) * .001f;
@@ -371,18 +376,20 @@ namespace SpatialTrading.Editor
             float x = centre.x + at.x, y = centre.y + at.y;
             var half = SpreadPanel.HandleHitSize * .5f;
             float x0 = x - half, x1 = x + half, y0 = y - half, y1 = y + half;
-            var layout = SpreadLayout.TraderDefault();
             foreach (PanelId otherId in Enum.GetValues(typeof(PanelId)))
             {
                 var o = layout[otherId];
-                if (otherId == id || o.Plane != SpatialTrading.Domain.Plane.Eye) continue;
+                if (otherId == id || o.Plane != SpatialTrading.Domain.Plane.Eye || layout.IsDismissed(otherId)) continue;
                 if (x0 < (o.X + o.Width) * cell && x1 > o.X * cell && y0 < (o.Y + o.Height) * cell && y1 > o.Y * cell) return true;
             }
             var top = SpreadDock.LocalTopLeft;
-            var dockRight = top.x + SpreadLayout.DockWidthMm(Enum.GetValues(typeof(PanelId)).Length) * .001f;
+            var dockRight = top.x + SpreadLayout.DockWidthMm(DockedCount) * .001f;
             var dockBottom = top.y - SpreadDock.HeightMm * .001f;
             return x0 < dockRight && x1 > top.x && y0 < top.y && y1 > dockBottom;
         }
+
+        /// <summary>Panels with a dock button and tray icon (every panel but the article).</summary>
+        private static int DockedCount => ((PanelId[])Enum.GetValues(typeof(PanelId))).Count(SpreadLayout.Docked);
 
         /// <summary>One-point grab, kinematic, no throw; rotation X and Z locked (pitch and roll stay 0), scale fixed.</summary>
         private static void ConfigureGrab(GameObject target, Rigidbody body)
@@ -462,6 +469,7 @@ namespace SpatialTrading.Editor
             var icons = new System.Collections.Generic.List<PalmTray.Icon>();
             foreach (PanelId id in Enum.GetValues(typeof(PanelId)))
             {
+                if (!SpreadLayout.Docked(id)) continue; // the article has no tray icon, as it has no dock button
                 var icon = new GameObject("Tray icon " + id);
                 icon.transform.SetParent(root.transform, false);
                 var collider = icon.AddComponent<BoxCollider>();
@@ -604,13 +612,17 @@ namespace SpatialTrading.Editor
 
             ValidateDock();
             var panels = Object.FindObjectsByType<SpreadPanel>(FindObjectsInactive.Include, FindObjectsSortMode.None);
-            if (panels.Length != 6) throw new BuildFailedException("Expected 6 SpreadPanels, found " + panels.Length + ".");
+            var panelCount = Enum.GetValues(typeof(PanelId)).Length;
+            if (panels.Length != panelCount) throw new BuildFailedException("Expected " + panelCount + " SpreadPanels, found " + panels.Length + ".");
             foreach (PanelId id in Enum.GetValues(typeof(PanelId)))
                 if (panels.Count(p => p.Id == id) != 1) throw new BuildFailedException("Expected exactly one panel for " + id + ".");
             var defaults = SpreadLayout.TraderDefault();
             foreach (var panel in panels)
             {
                 if (panel.Content == null || panel.Handle == null) throw new BuildFailedException("Unbound SpreadPanel " + panel.name);
+                if (panel.gameObject.activeSelf == defaults.IsDismissed(panel.Id))
+                    throw new BuildFailedException(panel.name + (defaults.IsDismissed(panel.Id) ? " is dismissed by default and must be saved inactive."
+                        : " must be saved active."));
                 ValidateDefaultPlacement(panel, defaults[panel.Id]);
                 if (!Flat(panel.transform.rotation) || !Flat(panel.GetComponentInChildren<Canvas>(true).transform.rotation))
                     throw new BuildFailedException("Panel " + panel.name + " is pitched or rolled; spread panels are flat and front-facing.");
@@ -655,7 +667,7 @@ namespace SpatialTrading.Editor
         }
 
         /// <summary>The dock exists, the palm gesture is off, every dock button is at least 55 mm, and the dock (at its
-        /// widest, all panels dismissed) clears every eye-plane panel's default rect.</summary>
+        /// widest, every docked panel dismissed) clears every shown eye-plane panel's default rect.</summary>
         private static void ValidateDock()
         {
             var docks = Object.FindObjectsByType<SpreadDock>(FindObjectsInactive.Include, FindObjectsSortMode.None);
@@ -664,8 +676,8 @@ namespace SpatialTrading.Editor
             if (Object.FindFirstObjectByType<PalmTray>().PalmGesture)
                 throw new BuildFailedException("Palm gesture detection must be off by default.");
             var entries = dock.Entries;
-            var panelCount = Enum.GetValues(typeof(PanelId)).Length;
-            if (entries.Length != panelCount + 1) throw new BuildFailedException("Dock needs a button per panel plus the reset button.");
+            var dockedCount = DockedCount;
+            if (entries.Length != dockedCount + 1) throw new BuildFailedException("Dock needs a button per docked panel plus the reset button.");
             foreach (var entry in entries)
             {
                 if (entry == null || entry.Button == null || entry.Rect == null || entry.Collider == null)
@@ -681,14 +693,14 @@ namespace SpatialTrading.Editor
             if ((topLeft - SpreadDock.LocalTopLeft).sqrMagnitude > 1e-8f || !Flat(dock.transform.rotation))
                 throw new BuildFailedException("Dock is not at its flat default position under the eye row.");
             var left = topLeft.x;
-            var right = left + SpreadLayout.DockWidthMm(panelCount) * .001f;
+            var right = left + SpreadLayout.DockWidthMm(dockedCount) * .001f;
             var top = topLeft.y;
             var bottom = top - SpreadDock.HeightMm * .001f;
             var defaults = SpreadLayout.TraderDefault();
             foreach (PanelId id in Enum.GetValues(typeof(PanelId)))
             {
                 var r = defaults[id];
-                if (r.Plane != SpatialTrading.Domain.Plane.Eye) continue;
+                if (r.Plane != SpatialTrading.Domain.Plane.Eye || defaults.IsDismissed(id)) continue; // the article floats beside news
                 var cell = SpreadLayout.CellMetersFor(r.Plane);
                 var overlapX = left < (r.X + r.Width) * cell && right > r.X * cell;
                 var overlapY = bottom < (r.Y + r.Height) * cell && top > r.Y * cell;
@@ -778,19 +790,24 @@ namespace SpatialTrading.Editor
                 {
                     var sized = SpreadLayout.TraderDefault();
                     foreach (PanelId other in Enum.GetValues(typeof(PanelId))) if (other != panel.Id) sized.Dismiss(other);
+                    if (sized.IsDismissed(panel.Id)) sized.Float(panel.Id, defaults[panel.Id].Plane); // the article: floated, as at runtime
                     var rects = new[] { defaults[panel.Id], sized.Resize(panel.Id, 1, 1), sized.Resize(panel.Id, 99, 99) };
                     foreach (var rect in rects)
                         foreach (var preflight in panel.Id == PanelId.Order ? new[] { false, true } : new[] { false })
                         {
-                            var copy = Object.Instantiate(panel.Content.gameObject);
-                            UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(copy, scratch);
+                            // Under a world-space canvas, as in the scene: TMP lays text out (and counts the article's pages)
+                            // only inside a Canvas.
+                            var host = new GameObject("Validation canvas", typeof(RectTransform), typeof(Canvas));
+                            host.GetComponent<Canvas>().renderMode = RenderMode.WorldSpace;
+                            UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(host, scratch);
+                            var copy = Object.Instantiate(panel.Content.gameObject, host.transform, false);
                             try
                             {
                                 var content = copy.GetComponent<HoloPanel>();
                                 RenderSample(content, rect, preflight);
                                 CheckTargets(panel.name + " at " + rect + (preflight ? " (preflight)" : ""), content, rect);
                             }
-                            finally { Object.DestroyImmediate(copy); }
+                            finally { Object.DestroyImmediate(host); }
                         }
                 }
             }
@@ -837,8 +854,25 @@ namespace SpatialTrading.Editor
                     order.Render(OrderView.From(ticket, book, TradingSession.KrxRegular, quote), rect, preview);
                     break;
                 }
+                case ArticlePanel article:
+                {
+                    article.Show(SampleArticle(), rect);
+                    if (!article.PageButtonsShown || article.PageCount < 2)
+                        throw new BuildFailedException("The sample article must lay out as two or more pages at " + rect + " so the pager is checked.");
+                    break;
+                }
                 default: throw new BuildFailedException("No sample render for " + content.GetType().Name);
             }
+        }
+
+        /// <summary>A synthetic article long enough to page at every size (SYNTHETIC; never fetched or shown in the app).</summary>
+        private static ArticleDocument SampleArticle()
+        {
+            const string paragraph = "SYNTHETIC 검증용 본문입니다. 삼성전자가 반도체 업황 회복 기대 속에 장 초반 강세를 보이고 있으며, " +
+                "외국인과 기관의 순매수가 이어지는 가운데 거래량도 평소보다 크게 늘었습니다.";
+            var paragraphs = Enumerable.Repeat(paragraph, 12).ToArray();
+            return new ArticleDocument("validate-sample", false, "연합뉴스", "SYNTHETIC 검증용 기사 제목: 패널 레이아웃과 페이지 넘김 점검",
+                DateTimeOffset.UtcNow, "https://www.yna.co.kr/view/AKR00000000000000", null, paragraphs, ArticleState.Live);
         }
 
         private static void CheckTargets(string where, HoloPanel content, PanelRect rect)
@@ -899,7 +933,7 @@ namespace SpatialTrading.Editor
                 throw new BuildFailedException(panel.name + " canvas is not " + rect.Width + " × " + rect.Height + " cells.");
             var kind = panel.Id == PanelId.Watchlist ? typeof(WatchlistPanel) : panel.Id == PanelId.Chart ? typeof(ChartPanel)
                 : panel.Id == PanelId.OrderBook ? typeof(OrderBookPanel) : panel.Id == PanelId.News ? typeof(NewsPanel)
-                : panel.Id == PanelId.Balance ? typeof(BalancePanel) : typeof(OrderPanel);
+                : panel.Id == PanelId.Balance ? typeof(BalancePanel) : panel.Id == PanelId.Article ? typeof(ArticlePanel) : typeof(OrderPanel);
             if (panel.Content.GetType() != kind)
                 throw new BuildFailedException(panel.name + " carries " + panel.Content.GetType().Name + ", expected " + kind.Name + ".");
         }
