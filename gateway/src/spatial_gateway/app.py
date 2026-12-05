@@ -8,7 +8,7 @@ from typing import Annotated
 from uuid import UUID, uuid4
 
 import httpx
-from fastapi import Depends, FastAPI, Header, Path, WebSocket
+from fastapi import Depends, FastAPI, Header, Path, Request, WebSocket
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.datastructures import Headers
@@ -25,7 +25,8 @@ from .market.session import Market, realtime_item
 from .models import ACCOUNT, NEWS, CandleSeries, Observation, OrderBook, Quote
 from .news import NewsService
 from .settings import Settings
-from .stream import StreamTiming, serve_stream, token_matches
+from .guard import PairingGuard, client_key
+from .stream import StreamTiming, serve_stream
 
 log = logging.getLogger(__name__)
 
@@ -164,8 +165,14 @@ def create_app(settings: Settings | None = None, *, hub: MarketHub | None = None
     async def unauthorized(request, error):
         return JSONResponse(status_code=401, content={"error": "UNAUTHORIZED"})
 
-    def require_pairing(x_pairing_token: Annotated[str | None, Header(alias="X-Pairing-Token")] = None) -> None:
-        if not token_matches(settings.pairing_token, x_pairing_token):
+    guard = PairingGuard(settings.pairing_token)
+
+    def _client(conn: Request | WebSocket) -> str:
+        return client_key(conn.client.host if conn.client else None, conn.headers.get("x-forwarded-for"))
+
+    def require_pairing(request: Request,
+                        x_pairing_token: Annotated[str | None, Header(alias="X-Pairing-Token")] = None) -> None:
+        if not guard.check(_client(request), x_pairing_token):
             raise Unauthorized()
 
     paired = [Depends(require_pairing)]
@@ -190,7 +197,8 @@ def create_app(settings: Settings | None = None, *, hub: MarketHub | None = None
 
     @app.websocket("/v1/stream")
     async def stream(websocket: WebSocket):
-        await serve_stream(websocket, hub, settings.pairing_token, timing)
+        client = _client(websocket)
+        await serve_stream(websocket, hub, lambda token: guard.check(client, token), timing)
 
     return app
 

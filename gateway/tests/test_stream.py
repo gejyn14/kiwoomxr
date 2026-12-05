@@ -144,6 +144,30 @@ def test_rest_requires_pairing_token():
     assert client.get("/health").status_code == 200
 
 
+def test_repeated_wrong_tokens_lock_the_client_out_of_rest_and_stream():
+    _, client = make()
+    funnel = {"X-Forwarded-For": "203.0.113.9"}  # ignored: TestClient's peer is not loopback
+    for _ in range(5):
+        client.get("/v1/market/005930/quote", headers={"X-Pairing-Token": "wrong", **funnel})
+    r = client.get("/v1/market/005930/quote", headers={"X-Pairing-Token": TOKEN})
+    assert r.status_code == 401 and r.json() == {"error": "UNAUTHORIZED"}
+    with client.websocket_connect("/v1/stream") as ws:
+        ws.send_text(sub())
+        with pytest.raises(WebSocketDisconnect) as info:
+            ws.receive_text()
+    assert info.value.code == 4401
+
+
+def test_wrong_stream_tokens_count_toward_the_lock():
+    _, client = make()
+    for _ in range(5):
+        with client.websocket_connect("/v1/stream") as ws:
+            ws.send_text(sub(token="wrong"))
+            with pytest.raises(WebSocketDisconnect):
+                ws.receive_text()
+    assert client.get("/v1/market/005930/quote", headers={"X-Pairing-Token": TOKEN}).status_code == 401
+
+
 def test_no_secret_or_kiwoom_token_in_any_payload(monkeypatch):
     import asyncio
     import time

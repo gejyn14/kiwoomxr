@@ -4,7 +4,6 @@ Wire shapes are decoded by the Unity client; do not add or rename fields.
 """
 
 import asyncio
-import hmac
 import json
 import logging
 import re
@@ -40,18 +39,12 @@ class StreamTiming:
     handshake_timeout: float = 10.0
 
 
-def token_matches(expected: str, supplied: object) -> bool:
-    if not isinstance(supplied, str):
-        return False
-    return hmac.compare_digest(expected.encode(), supplied.encode())
-
-
-def _parse_subscribe(raw: str, pairing_token: str) -> tuple[list[str], str] | None:
+def _parse_subscribe(raw: str, authorized: Callable[[object], bool]) -> tuple[list[str], str] | None:
     try:
         msg = json.loads(raw)
         if not isinstance(msg, dict) or msg.get("type") != "subscribe":
             return None
-        if not token_matches(pairing_token, msg.get("token")):
+        if not authorized(msg.get("token")):
             return None
         codes, cid = msg.get("codes"), msg.get("correlation_id")
         if not isinstance(codes, list) or not 1 <= len(codes) <= 10:
@@ -66,7 +59,7 @@ def _parse_subscribe(raw: str, pairing_token: str) -> tuple[list[str], str] | No
         return None
 
 
-async def serve_stream(websocket: WebSocket, hub: MarketHub, pairing_token: str,
+async def serve_stream(websocket: WebSocket, hub: MarketHub, authorized: Callable[[object], bool],
                        timing: StreamTiming, clock: Callable[[], datetime] = lambda: datetime.now(KST)) -> None:
     await websocket.accept()
     try:
@@ -74,7 +67,7 @@ async def serve_stream(websocket: WebSocket, hub: MarketHub, pairing_token: str,
     except (asyncio.TimeoutError, WebSocketDisconnect, KeyError, RuntimeError):
         await _close(websocket)
         return
-    parsed = _parse_subscribe(raw, pairing_token)
+    parsed = _parse_subscribe(raw, authorized)
     if parsed is None:
         await _close(websocket)
         return
