@@ -1,4 +1,5 @@
 import asyncio
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -6,6 +7,7 @@ from types import SimpleNamespace
 import httpx
 from fastapi.testclient import TestClient
 
+from spatial_gateway import article as article_module
 from spatial_gateway.app import create_app
 from spatial_gateway.article import ArticleService, extract_paragraphs
 from spatial_gateway.kiwoom.values import KST
@@ -95,6 +97,24 @@ def test_failed_or_empty_fetch_is_body_unavailable():
         assert article.state == "BODY_UNAVAILABLE" and article.paragraphs == ()
         assert len(calls) == 1
         assert svc.cache == {}  # failures are retried, not cached
+
+
+def test_slow_fetch_is_cut_off_by_the_total_timeout(monkeypatch, caplog):
+    monkeypatch.setattr(article_module, "FETCH_TIMEOUT", 0.05)
+
+    async def slow(request):
+        await asyncio.sleep(2)
+        return page("article_hankyung.html")
+
+    svc, calls = service([HK], slow, lambda: NOW)
+    t0 = time.monotonic()
+    article = asyncio.run(svc.get(item_id(HK)))
+    elapsed = time.monotonic() - t0
+    assert article.state == "BODY_UNAVAILABLE" and article.paragraphs == ()
+    assert elapsed < 1
+    assert svc.cache == {}
+    assert "article fetch failed: TimeoutError" in caplog.text
+    assert "hankyung" not in caplog.text
 
 
 def test_disallowed_host_is_not_fetched():

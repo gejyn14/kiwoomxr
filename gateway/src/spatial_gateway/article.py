@@ -1,5 +1,6 @@
 """News article body: fetched from the publisher on demand, reduced to plain paragraphs, cached briefly."""
 
+import asyncio
 import logging
 import re
 from datetime import datetime, timedelta
@@ -20,6 +21,8 @@ CACHE_MAX = 200
 MAX_PARAGRAPHS = 40
 MAX_CHARS = 6000
 MAX_BYTES = 2_000_000
+# Whole-request limit in seconds (httpx's own timeout is per phase, so a slow trickle could outlast it).
+FETCH_TIMEOUT = 5
 
 _SPACE = re.compile(r"\s+")
 _VOID = {"br", "img", "hr", "input", "meta", "link", "area", "base", "col", "embed", "source", "track", "wbr"}
@@ -147,12 +150,14 @@ class ArticleService:
         if host is None:
             return []
         try:
-            response = await self.client.get(url, headers={"User-Agent": USER_AGENT}, timeout=5,
-                                             follow_redirects=False)
+            response = await asyncio.wait_for(
+                self.client.get(url, headers={"User-Agent": USER_AGENT}, timeout=FETCH_TIMEOUT,
+                                follow_redirects=False),
+                FETCH_TIMEOUT)
             if response.status_code != 200 or len(response.content) > MAX_BYTES:
                 return []
             return extract_paragraphs(response.content, host)
-        except Exception as exc:  # never log the exception message or URL
+        except Exception as exc:  # TimeoutError included; never log the exception message or URL
             log.warning("article fetch failed: %s", type(exc).__name__)
             return []
 
