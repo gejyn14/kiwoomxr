@@ -837,8 +837,16 @@ namespace SpatialTrading.Editor
                         SpreadLayout.BookDepthFor(rect), samsung, "KRX"), rect);
                     break;
                 case NewsPanel news:
-                    news.Render(NewsView.Rank(null, samsung.Code, DateTimeOffset.UtcNow, NewsPanel.RowsFor(rect)), NewsView.Status(null), rect);
+                {
+                    // A synthetic feed with more items than fit (ids and urls, one filing), so every row button is laid out.
+                    var rows = NewsPanel.RowsFor(rect);
+                    var feed = SampleNews(samsung.Code, rows + 2);
+                    news.Render(NewsView.Rank(feed, samsung.Code, DateTimeOffset.UtcNow, rows), NewsView.Status(feed), rect);
+                    var shown = news.GetComponentsInChildren<Button>(false).Count(b => b.name == "News row");
+                    if (shown != rows)
+                        throw new BuildFailedException("The sample news must show " + rows + " row buttons at " + rect + "; found " + shown + ".");
                     break;
+                }
                 case BalancePanel balance:
                     balance.Render(BalanceView.From(null), rect);
                     break;
@@ -863,6 +871,19 @@ namespace SpatialTrading.Editor
                 }
                 default: throw new BuildFailedException("No sample render for " + content.GetType().Name);
             }
+        }
+
+        /// <summary>A synthetic news feed (SYNTHETIC origin; never fetched or shown in the app): <paramref name="count"/> items
+        /// with article ids and urls, the second one a filing.</summary>
+        private static Observation<NewsFeed> SampleNews(string code, int count)
+        {
+            var now = DateTimeOffset.UtcNow;
+            var items = Enumerable.Range(0, count).Select(i => i == 1
+                ? new NewsItem(true, "DART", "SYNTHETIC 검증용 공시: 주요사항보고서", now.AddMinutes(-i), new[] { code }, "주요사항보고서",
+                    i.ToString("x16"), "https://dart.fss.or.kr/dsaf001/main.do?rcpNo=00000000000000")
+                : new NewsItem(false, i % 2 == 0 ? "연합뉴스" : "한국경제", "SYNTHETIC 검증용 헤드라인 " + i + ": 반도체 업황 회복 기대에 외국인 순매수 이어져",
+                    now.AddMinutes(-i), new[] { code }, null, i.ToString("x16"), "https://www.yna.co.kr/view/AKR00000000000000")).ToArray();
+            return new Observation<NewsFeed>(new NewsFeed(items), DataState.Delayed, DataOrigin.Synthetic, now);
         }
 
         /// <summary>A synthetic article long enough to page at every size (SYNTHETIC; never fetched or shown in the app).</summary>
