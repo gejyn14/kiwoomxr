@@ -158,6 +158,7 @@ namespace SpatialTrading.Spread
 
         private void Update()
         {
+            if (_workspace != null && !_workspace.HasInputFocus) return; // system menu up: frozen
             if (OVRInput.GetDown(OVRInput.Button.Four)) Toggle(); // controller Y
             if (_pinned || !_palmGesture) return;
             var palmUp = TryPalm(out var palm);
@@ -281,6 +282,13 @@ namespace SpatialTrading.Spread
             else Refresh();
             icon.Root.localPosition = icon.Slot;
             icon.Root.localRotation = Quaternion.identity;
+        }
+
+        /// <summary>Drops every held icon back into its slot without restoring anything (input focus lost).</summary>
+        public void CancelDrags()
+        {
+            for (var i = 0; i < _icons.Length; i++)
+                if (_icons[i] != null && _icons[i].Held) CancelIconDrag(i);
         }
 
         private void CancelIconDrag(int index)

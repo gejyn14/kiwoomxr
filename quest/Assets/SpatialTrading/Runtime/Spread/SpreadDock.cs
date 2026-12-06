@@ -39,6 +39,7 @@ namespace SpatialTrading.Spread
         [SerializeField] private SpreadWorkspace _workspace;
         [SerializeField] private RectTransform _canvas;
         [SerializeField] private Entry[] _entries = new Entry[0];
+        [SerializeField] private CanvasGroup _group;
 
         public RectTransform Canvas => _canvas;
         public Entry[] Entries => _entries;
@@ -53,6 +54,7 @@ namespace SpatialTrading.Spread
             _canvas = canvas;
             canvas.pivot = canvas.anchorMin = canvas.anchorMax = new Vector2(0f, 1f);
             canvas.anchoredPosition = Vector2.zero;
+            _group = Group();
             var list = new System.Collections.Generic.List<Entry>();
             foreach (PanelId id in Enum.GetValues(typeof(PanelId))) if (SpreadLayout.Docked(id)) list.Add(Build(EntryKind.Panel, id, PalmTray.Abbreviation(id), ButtonMm, font));
             list.Add(Build(EntryKind.Reset, default, "기본 배치로", ResetWidthMm, font));
@@ -102,6 +104,22 @@ namespace SpatialTrading.Spread
                 case EntryKind.Menu: _workspace.ToggleMenu(); break;
                 default: _workspace.Restore(entry.Id); break;
             }
+        }
+
+        /// <summary>Dims the whole dock (system menu up); 1 is full brightness.</summary>
+        public void SetDim(float alpha)
+        {
+            var group = Group();
+            if (group != null) group.alpha = Mathf.Clamp01(alpha);
+        }
+
+        /// <summary>The dock canvas's CanvasGroup, added if a scene saved before it has none.</summary>
+        private CanvasGroup Group()
+        {
+            if (_group != null || _canvas == null) return _group;
+            _group = _canvas.GetComponent<CanvasGroup>();
+            if (_group == null) _group = _canvas.gameObject.AddComponent<CanvasGroup>();
+            return _group;
         }
 
         /// <summary>Mouse fallback: presses the button whose collider this is (its own click path, tick included).</summary>

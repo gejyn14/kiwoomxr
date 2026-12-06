@@ -70,7 +70,7 @@ namespace SpatialTrading.Spread
         private PanelRect _rect;
         private bool _moving, _resizing, _spinning;
         private Vector3 _spinStart, _spinRight;
-        private float _spinStartYaw, _fadeAlpha = 1f;
+        private float _spinStartYaw, _fadeAlpha = 1f, _dim = 1f;
         private int _spinHovers;
         private Vector3 _resizeTopLeft;
         private Vector2Int _lastRequested;
@@ -252,7 +252,7 @@ namespace SpatialTrading.Spread
         {
             if (_spinFade == null) return;
             var lit = _spinHovers > 0 || _spinning ? HoloStyle.GrabMarkHoverAlpha : HoloStyle.GrabMarkAlpha;
-            _spinFade.alpha = lit * _fadeAlpha;
+            _spinFade.alpha = lit * _fadeAlpha * _dim;
         }
 
         /// <summary>Starts a spin from the top handle. Refused mid move, resize or flight. The handle's start spot and the
@@ -347,11 +347,21 @@ namespace SpatialTrading.Spread
             return true;
         }
 
+        /// <summary>Ends whatever the hands are doing to the panel as a system cancel would: a move settles through
+        /// <see cref="EndMove"/> without a flick (dropped where it is, or put back if it barely moved), a resize keeps its
+        /// size, a spin keeps its angle. Called when the app loses input focus.</summary>
+        public void EndHold()
+        {
+            EndMove(false);
+            EndResize();
+            EndSpin();
+        }
+
         public void EndResize()
         {
             if (!_resizing) return;
             _resizing = false;
-            ResetHandle();
+            if (_handle != null) ResetHandle();
         }
 
         private void ResetHandle()
@@ -543,10 +553,18 @@ namespace SpatialTrading.Spread
             SetAlpha(1f);
         }
 
+        /// <summary>Dims the whole panel (system menu up). Multiplies into the dismiss/restore fade, so a flourish running
+        /// meanwhile still ends where it should.</summary>
+        public void SetDim(float alpha)
+        {
+            _dim = Mathf.Clamp01(alpha);
+            SetAlpha(_fadeAlpha);
+        }
+
         private void SetAlpha(float a)
         {
-            if (_fade != null) _fade.alpha = a;
-            if (_handleFade != null) _handleFade.alpha = a;
+            if (_fade != null) _fade.alpha = a * _dim;
+            if (_handleFade != null) _handleFade.alpha = a * _dim;
             _fadeAlpha = a;
             SetSpinLit();
         }

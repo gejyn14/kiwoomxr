@@ -28,6 +28,8 @@ namespace SpatialTrading.Spread
         public const float HandDistance = 0.45f;
         public const float HandHeight = -0.24f;
         private const float MouseClickPixels = 6f;
+        /// <summary>Opacity of the panels, dock and menu while the system menu has input focus.</summary>
+        public const float UnfocusedAlpha = 0.35f;
         private static readonly TimeSpan Kst = TimeSpan.FromHours(9);
 
         [SerializeField] private Transform _head;
@@ -37,6 +39,8 @@ namespace SpatialTrading.Spread
         [SerializeField] private SpreadDock _dock;
         [SerializeField] private AppMenu _menu;
         [SerializeField] private SpreadPanel[] _panels = new SpreadPanel[0];
+        /// <summary>The rig's poke, ray and grab interactor objects: switched off while the app has no input focus.</summary>
+        [SerializeField] private GameObject[] _interactors = new GameObject[0];
 
         private readonly SpreadLayout _layout = SpreadLayout.TraderDefault();
         private readonly OrderTicket _ticket = new OrderTicket();
@@ -72,6 +76,10 @@ namespace SpatialTrading.Spread
         private Vector2 _pressAt;
         private Vector3 _pressPoint;
 
+        private bool _hasFocus = true;
+        /// <summary>Interactors this workspace switched off on focus loss (one already off stays off on return).</summary>
+        private readonly List<GameObject> _switchedOff = new List<GameObject>();
+
         /// <summary>Raised after any placement, dismissal, restore or reset.</summary>
         public event Action LayoutChanged;
 
@@ -92,8 +100,11 @@ namespace SpatialTrading.Spread
         public SpreadPanel Panel(PanelId id) => _byId.TryGetValue(id, out var p) ? p : null;
 
         public void Configure(Transform head, Camera eye, MarketDataSession market, PalmTray tray, SpreadPanel[] panels,
-            SpreadDock dock = null, AppMenu menu = null)
-        { _head = head; _eye = eye; _market = market; _tray = tray; _panels = panels; _dock = dock; _menu = menu; }
+            SpreadDock dock = null, AppMenu menu = null, GameObject[] interactors = null)
+        {
+            _head = head; _eye = eye; _market = market; _tray = tray; _panels = panels; _dock = dock; _menu = menu;
+            _interactors = interactors ?? new GameObject[0];
+        }
 
         /// <summary>Panel centre in workspace space (x right, y up, z forward; metres from the head), in the plane's cells.</summary>
         public static Vector3 LocalCenter(PanelRect r)
@@ -285,8 +296,10 @@ namespace SpatialTrading.Spread
 
         public bool MenuOpen => _menu != null && _menu.IsOpen;
 
+        /// <summary>Dock ⚙, M key or controller ≡. Ignored while the system menu has input focus.</summary>
         public void ToggleMenu()
         {
+            if (!_hasFocus) return;
             if (MenuOpen) CloseMenu();
             else OpenMenu();
         }
@@ -340,6 +353,50 @@ namespace SpatialTrading.Spread
             _menu.Place(topRight + _originRotation * new Vector3(0f, AppMenu.LiftMm * .001f, -AppMenu.NearerMm * .001f), _originRotation);
         }
 
+        // ---------- input focus (system menu) ----------
+
+        /// <summary>False while the Quest system menu (Meta button, palm pinch) holds input focus.</summary>
+        public bool HasInputFocus => _hasFocus;
+
+        /// <summary>
+        /// Focus lost: every panel, the dock and the menu dim to <see cref="UnfocusedAlpha"/>, the rig's interactors switch
+        /// off, a grab in progress ends as a release would (no flick), and the keyboard, mouse and ≡ toggles are ignored.
+        /// Focus back: full brightness and the interactors that were on. Layout and menu open/closed are left as they are.
+        /// </summary>
+        public void SetInputFocus(bool hasFocus)
+        {
+            if (hasFocus == _hasFocus) return;
+            _hasFocus = hasFocus;
+            var alpha = hasFocus ? 1f : UnfocusedAlpha;
+            if (hasFocus)
+            {
+                foreach (var go in _switchedOff) if (go != null) go.SetActive(true);
+                _switchedOff.Clear();
+            }
+            else
+            {
+                // Settled first, so the SDK's own Unselect when the interactors go off finds nothing held and cannot flick.
+                EndHolds();
+                foreach (var go in _interactors)
+                {
+                    if (go == null || !go.activeSelf) continue;
+                    go.SetActive(false);
+                    _switchedOff.Add(go);
+                }
+            }
+            foreach (var panel in _panels) if (panel != null) panel.SetDim(alpha);
+            if (_dock != null) _dock.SetDim(alpha);
+            if (_menu != null) _menu.SetDim(alpha);
+        }
+
+        /// <summary>Settles anything mid-grab: panels (move, resize, spin), tray icons and the editor's mouse drag.</summary>
+        private void EndHolds()
+        {
+            foreach (var panel in _panels) if (panel != null && panel.IsHeld) panel.EndHold();
+            if (_tray != null) _tray.CancelDrags();
+            _drag = MouseDrag.None; _dragPanel = null; _dragTarget = null; _dragIcon = -1;
+        }
+
         // ---------- selection and order ticket ----------
 
         /// <summary>Selects a watchlist instrument: the chart, the order book, the order ticket and the news ranking follow
@@ -390,6 +447,7 @@ namespace SpatialTrading.Spread
                 _nextTick = Time.unscaledTime + 1f;
                 Tick();
             }
+            if (!_hasFocus) return; // system menu up: no keyboard, ≡ or mouse
             var keyboard = Keyboard.current;
             if (keyboard != null)
             {

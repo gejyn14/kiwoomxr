@@ -49,6 +49,8 @@ namespace SpatialTrading.Tests
             public SpreadDock Dock;
             public AppMenu Menu;
             public Transform Head;
+            public SpreadPanel Panel;
+            public GameObject[] Interactors;
         }
 
         private GameObject Make(string name, params Type[] components)
@@ -73,6 +75,12 @@ namespace SpatialTrading.Tests
             Set(panel, "_id", PanelId.Watchlist);
             Set(panel, "_workspace", workspace);
             Set(panel, "_content", watchlist);
+            var fade = new GameObject("Watchlist fade", typeof(RectTransform), typeof(CanvasGroup));
+            fade.transform.SetParent(panelRoot.transform, false);
+            Set(panel, "_fade", fade.GetComponent<CanvasGroup>());
+            var handleFade = new GameObject("Watchlist handle fade", typeof(RectTransform), typeof(CanvasGroup));
+            handleFade.transform.SetParent(panelRoot.transform, false);
+            Set(panel, "_handleFade", handleFade.GetComponent<CanvasGroup>());
 
             var dockRoot = Make("Dock");
             var surface = new GameObject("Dock surface", typeof(RectTransform), typeof(Canvas));
@@ -84,11 +92,13 @@ namespace SpatialTrading.Tests
             var menu = Make("App Menu").AddComponent<AppMenu>();
             menu.Configure(null);
 
-            workspace.Configure(head, null, market, null, new[] { panel }, dock, menu);
+            var interactors = new[] { Make("Poke interactor"), Make("Ray interactor"), Make("Grab interactor") };
+
+            workspace.Configure(head, null, market, null, new[] { panel }, dock, menu, interactors);
             Invoke(workspace, "Awake");
             Invoke(dock, "Awake");
             if (start) Invoke(workspace, "Start");
-            return new Spread { Workspace = workspace, Dock = dock, Menu = menu, Head = head };
+            return new Spread { Workspace = workspace, Dock = dock, Menu = menu, Head = head, Panel = panel, Interactors = interactors };
         }
 
         private static void Set(object target, string field, object value) =>
@@ -301,6 +311,105 @@ namespace SpatialTrading.Tests
             Assert.That(s.Menu.Canvas.GetComponent<CanvasGroup>().alpha, Is.EqualTo(.35f).Within(1e-5f));
             s.Menu.SetDim(1f);
             Assert.That(s.Menu.Canvas.GetComponent<CanvasGroup>().alpha, Is.EqualTo(1f).Within(1e-5f));
+        }
+
+        private static float PanelAlpha(SpreadPanel panel) => ((CanvasGroup)Get(panel, "_fade")).alpha;
+        private static float HandleAlpha(SpreadPanel panel) => ((CanvasGroup)Get(panel, "_handleFade")).alpha;
+        private static float DockAlpha(SpreadDock dock) => dock.Canvas.GetComponent<CanvasGroup>().alpha;
+        private static float MenuAlpha(AppMenu menu) => menu.Canvas.GetComponent<CanvasGroup>().alpha;
+
+        [Test]
+        public void Focus_lost_dims_and_disables_interactors()
+        {
+            var s = Build();
+            Assert.That(s.Workspace.HasInputFocus, Is.True, "starts focused");
+            s.Workspace.SetInputFocus(false);
+            Assert.That(s.Workspace.HasInputFocus, Is.False);
+            Assert.That(PanelAlpha(s.Panel), Is.EqualTo(.35f).Within(1e-5f));
+            Assert.That(HandleAlpha(s.Panel), Is.EqualTo(.35f).Within(1e-5f));
+            Assert.That(DockAlpha(s.Dock), Is.EqualTo(.35f).Within(1e-5f));
+            Assert.That(MenuAlpha(s.Menu), Is.EqualTo(.35f).Within(1e-5f));
+            Assert.That(s.Interactors.All(i => !i.activeSelf), Is.True, "poke, ray and grab interactors are off");
+        }
+
+        [Test]
+        public void Focus_regained_restores_everything()
+        {
+            var s = Build();
+            s.Workspace.OpenMenu();
+            var before = s.Panel.transform.position;
+            var rect = s.Workspace.Layout[PanelId.Watchlist];
+            s.Workspace.SetInputFocus(false);
+            s.Workspace.SetInputFocus(true);
+            Assert.That(s.Workspace.HasInputFocus, Is.True);
+            Assert.That(PanelAlpha(s.Panel), Is.EqualTo(1f).Within(1e-5f));
+            Assert.That(HandleAlpha(s.Panel), Is.EqualTo(1f).Within(1e-5f));
+            Assert.That(DockAlpha(s.Dock), Is.EqualTo(1f).Within(1e-5f));
+            Assert.That(MenuAlpha(s.Menu), Is.EqualTo(1f).Within(1e-5f));
+            Assert.That(s.Interactors.All(i => i.activeSelf), Is.True);
+            Assert.That(s.Workspace.MenuOpen, Is.True, "menu open/closed state unchanged");
+            Assert.That(s.Workspace.Layout[PanelId.Watchlist], Is.EqualTo(rect), "layout unchanged");
+            Assert.That((s.Panel.transform.position - before).magnitude, Is.LessThan(1e-5f));
+        }
+
+        [Test]
+        public void Focus_regained_leaves_an_interactor_that_was_already_off_alone()
+        {
+            var s = Build();
+            s.Interactors[1].SetActive(false); // e.g. the rig's own state turned it off
+            s.Workspace.SetInputFocus(false);
+            s.Workspace.SetInputFocus(true);
+            Assert.That(s.Interactors[0].activeSelf, Is.True);
+            Assert.That(s.Interactors[1].activeSelf, Is.False);
+            Assert.That(s.Interactors[2].activeSelf, Is.True);
+        }
+
+        [Test]
+        public void Focus_lost_mid_move_settles_panel()
+        {
+            var s = Build();
+            Assert.That(s.Panel.BeginMove(), Is.True);
+            Assert.That(s.Panel.IsHeld, Is.True);
+            s.Panel.transform.position += s.Workspace.Rotation * new Vector3(.2f, .05f, 0f); // the hand carried it off the grid
+            s.Workspace.SetInputFocus(false);
+            Assert.That(s.Panel.IsHeld, Is.False, "the move ended");
+            Assert.That(s.Workspace.IsFloating(PanelId.Watchlist), Is.True, "dropped where it was, as on release");
+            Assert.That(s.Workspace.Layout.IsDismissed(PanelId.Watchlist), Is.False, "never a flick");
+
+            // A resize in progress ends too.
+            s.Workspace.SetInputFocus(true);
+            Assert.That(s.Panel.BeginResize(), Is.True);
+            s.Workspace.SetInputFocus(false);
+            Assert.That(s.Panel.IsHeld, Is.False);
+        }
+
+        [Test]
+        public void Dim_multiplies_into_the_panel_fade()
+        {
+            var s = Build();
+            s.Workspace.SetInputFocus(false);
+            s.Panel.Settle(); // a flourish ending while dimmed sets full alpha through SetAlpha
+            Assert.That(PanelAlpha(s.Panel), Is.EqualTo(.35f).Within(1e-5f));
+            s.Workspace.SetInputFocus(true);
+            Assert.That(PanelAlpha(s.Panel), Is.EqualTo(1f).Within(1e-5f));
+        }
+
+        [Test]
+        public void Toggles_ignored_while_unfocused()
+        {
+            var s = Build();
+            s.Workspace.SetInputFocus(false);
+            s.Workspace.ToggleMenu();
+            Assert.That(s.Workspace.MenuOpen, Is.False, "closed stays closed");
+            Invoke(s.Workspace, "Update"); // the keyboard and ≡ poll is skipped (no throw)
+            s.Workspace.SetInputFocus(true);
+            s.Workspace.OpenMenu();
+            s.Workspace.SetInputFocus(false);
+            s.Workspace.ToggleMenu();
+            Assert.That(s.Workspace.MenuOpen, Is.True, "open stays open");
+            s.Workspace.SetInputFocus(true);
+            s.Workspace.ToggleMenu();
+            Assert.That(s.Workspace.MenuOpen, Is.False, "toggles work again once focused");
         }
     }
 }
