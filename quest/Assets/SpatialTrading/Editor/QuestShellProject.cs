@@ -455,15 +455,12 @@ namespace SpatialTrading.Editor
             root.transform.localScale = Vector3.one * AppMenu.Scale; // before MenuCorner: the corners are world positions
             root.transform.SetPositionAndRotation(MenuCorner(dock), Quaternion.identity);
 
-            // Grabbed like a panel: hand grab on the whole card, ray grab on a top strip only. The root origin is the card's
-            // bottom-right corner, so the card's centre is (-W/2, H/2) mm (root-local metres).
-            var cardW = AppMenu.WidthMm * .001f;
-            var cardH = AppMenu.HeightMm * .001f;
+            // Grabbed like a panel: hand grab on the whole card, ray grab on a top strip only. Both colliders are sized and seated
+            // by AppMenu.ConfigureGrab (and re-sized per scale by AppMenu.Place): the body just behind the canvas plane like a
+            // panel's, the strip at the plane over the title area, where no button sits.
             var body = root.AddComponent<Rigidbody>();
             var bodyCollider = new GameObject("Menu grab body").AddComponent<BoxCollider>();
             bodyCollider.transform.SetParent(root.transform, false);
-            bodyCollider.center = new Vector3(-cardW * .5f, cardH * .5f, -.006f);
-            bodyCollider.size = new Vector3(cardW, cardH, .012f);
             var parts = new List<GameObject> { bodyCollider.gameObject };
             parts.AddRange(QuickActionsAPI.AddGrabInteraction(root));
             parts.AddRange(QuickActionsAPI.AddRayGrabInteraction(root));
@@ -473,10 +470,6 @@ namespace SpatialTrading.Editor
             foreach (var stray in root.GetComponents<Collider>()) Object.DestroyImmediate(stray);
             var strip = new GameObject("Grab bar").AddComponent<BoxCollider>();
             strip.transform.SetParent(root.transform, false);
-            var overhang = HoloStyle.GrabStripOverhangFor(AppMenu.Scale) * .001f;
-            var stripDepth = HoloStyle.GrabStripDepthMm * .001f + overhang;
-            strip.size = new Vector3(HoloStyle.GrabStripWidthMm(AppMenu.WidthMm) * .001f, stripDepth, .012f);
-            strip.center = new Vector3(-cardW * .5f, cardH + overhang - stripDepth * .5f, -.006f);
             // Ray grab only on the top strip: elsewhere a ray reaches the card's buttons first.
             foreach (var colliderSurface in root.GetComponentsInChildren<ColliderSurface>(true)) colliderSurface.InjectCollider(strip);
             parts.Add(strip.gameObject);
@@ -735,6 +728,9 @@ namespace SpatialTrading.Editor
                 var clippers = pointable.GetComponentsInChildren<BoundsClipper>(true);
                 if (clippers.Length == 0) throw new BuildFailedException(pointable.name + " on " + canvas.name + " has no clip box.");
                 var rect = canvas.rect;
+                var rt = pointable.GetComponent<RectTransform>();
+                if (rt == null || rt.anchorMin != Vector2.zero || rt.anchorMax != Vector2.one || rt.offsetMin != Vector2.zero || rt.offsetMax != Vector2.zero)
+                    throw new BuildFailedException(pointable.name + " on " + canvas.name + " must stretch to its canvas (anchors (0,0)-(1,1), zero offsets) to follow it as it resizes.");
                 foreach (var clipper in clippers)
                 {
                     var centre = canvas.InverseTransformPoint(clipper.transform.TransformPoint(clipper.Position));
@@ -994,6 +990,17 @@ namespace SpatialTrading.Editor
             if (Mathf.Abs(strip.size.x - HoloStyle.GrabStripWidthMm(AppMenu.WidthMm) * .001f) > 1e-5f || Mathf.Abs(strip.size.y - depth) > 1e-5f ||
                 Mathf.Abs(strip.center.x + AppMenu.WidthMm * .0005f) > 1e-5f || Mathf.Abs(strip.center.y - (top + overhang - depth * .5f)) > 1e-5f)
                 throw new BuildFailedException("The app menu's ray-grab strip is not centred at the card's top at the HoloStyle width.");
+            var bodyCollider = (BoxCollider)so.FindProperty("_grabBody").objectReferenceValue;
+            var bodyNear = bodyCollider.center.z - bodyCollider.size.z * .5f;
+            if (bodyCollider.transform.parent != root.transform || bodyNear < -1e-5f)
+                throw new BuildFailedException("The app menu's grab body must sit at or behind the canvas plane (near face z " + bodyNear * 1000f +
+                    " mm), like a panel's, so the canvas buttons are the nearer hit and a hand grab never lands in front of one.");
+            foreach (var hit in menu.Canvas.GetComponentsInChildren<BoxCollider>(true))
+            {
+                var near = menu.Canvas.InverseTransformPoint(hit.transform.TransformPoint(hit.center - new Vector3(0f, 0f, hit.size.z * .5f))).z;
+                if (near < -2f)
+                    throw new BuildFailedException("The app menu's collider " + hit.name + " sits " + (-near) + " mm in front of the canvas (2 mm at most).");
+            }
             var parts = so.FindProperty("_grabParts");
             if (parts.arraySize == 0) throw new BuildFailedException("The app menu has no grab parts.");
             var listed = false;

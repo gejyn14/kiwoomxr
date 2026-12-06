@@ -261,6 +261,7 @@ namespace SpatialTrading.Tests
         private Grab GrabStandIn(Spread s)
         {
             var parts = new[] { Make("Menu grab body"), Make("Menu grab strip") };
+            foreach (var part in parts) part.transform.SetParent(s.Menu.transform, false); // children of the root, as generated
             var body = parts[0].AddComponent<BoxCollider>();
             var strip = parts[1].AddComponent<BoxCollider>();
             s.Menu.ConfigureGrab(null, body, strip, parts, null);
@@ -298,16 +299,18 @@ namespace SpatialTrading.Tests
             var start = s.Menu.transform.position;
             Assert.That(s.Menu.BeginMove(), Is.True);
             s.Menu.transform.position = start + s.Workspace.Rotation * new Vector3(.3f, 0f, 0f);
-            var dropped = s.Menu.transform.position;
             s.Menu.EndMove();
+            var dropped = s.Menu.transform.position; // the pose the drop settled on
+            var droppedCentre = CardCentre(s);
             Assert.That(s.Workspace.MenuMoved, Is.True);
             Assert.That(s.Menu.IsMoving, Is.False);
             s.Workspace.CloseMenu();
             s.Workspace.OpenMenu();
             Assert.That(Vector3.Distance(s.Menu.transform.position, dropped), Is.LessThan(1e-4f));
+            Assert.That(Vector3.Distance(CardCentre(s), droppedCentre), Is.LessThan(1e-4f));
             var h = s.Head.position;
-            var yaw = FreePlacement.FacingYawDeg(h.x, h.z, dropped.x, dropped.z, 0f);
-            Assert.That(Mathf.DeltaAngle(s.Menu.transform.eulerAngles.y, yaw), Is.EqualTo(0f).Within(.01f));
+            var yaw = FreePlacement.FacingYawDeg(h.x, h.z, droppedCentre.x, droppedCentre.z, 0f);
+            Assert.That(Mathf.DeltaAngle(s.Menu.transform.eulerAngles.y, yaw), Is.EqualTo(0f).Within(.01f), "faces the head from the card centre");
         }
 
         [Test]
@@ -326,13 +329,29 @@ namespace SpatialTrading.Tests
             Assert.That(Vector3.Distance(s.Menu.transform.position, start), Is.LessThan(1e-4f), "back above the 메뉴 button");
         }
 
-        private void DropAt(Spread s, float meters)
+        /// <summary>The card's centre in world space (the root origin is its bottom-right corner).</summary>
+        private static Vector3 CardCentre(Spread s)
+        {
+            var card = s.Menu.Canvas;
+            return card.TransformPoint(card.rect.center);
+        }
+
+        /// <summary>Lets go of the card with its centre at <paramref name="centre"/> (the pose it was held in).</summary>
+        private static void DropCentreAt(Spread s, Vector3 centre)
         {
             s.Workspace.OpenMenu();
-            var h = s.Head.position;
-            var at = new Vector3(h.x, 1.2f, h.z + meters);
-            s.Workspace.DropMenu(at);
+            var t = s.Menu.transform;
+            var corner = centre - t.rotation * new Vector3(-AppMenu.WidthMm * .5f, AppMenu.HeightMm * .5f, 0f) * (.001f * t.lossyScale.x);
+            s.Workspace.DropMenu(corner);
         }
+
+        private void DropAt(Spread s, float meters)
+        {
+            var h = s.Head.position;
+            DropCentreAt(s, new Vector3(h.x, 1.2f, h.z + meters));
+        }
+
+        private static float Flat(Vector3 a, Vector3 b) => Mathf.Sqrt((a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z));
 
         [Test]
         public void Menu_drop_follows_panel_distance_and_scale_rules()
@@ -340,14 +359,100 @@ namespace SpatialTrading.Tests
             var s = Build();
             DropAt(s, .2f);
             var h = s.Head.position;
-            var p = s.Menu.transform.position;
-            Assert.That(Mathf.Sqrt((p.x - h.x) * (p.x - h.x) + (p.z - h.z) * (p.z - h.z)), Is.EqualTo(.40f).Within(1e-3f));
+            Assert.That(Flat(CardCentre(s), h), Is.EqualTo(.40f).Within(1e-3f), "the centre is clamped, not the corner");
             Assert.That(s.Menu.transform.lossyScale.x, Is.EqualTo(.7f).Within(1e-5f));
             DropAt(s, 1.2f);
             Assert.That(s.Menu.transform.lossyScale.x, Is.EqualTo(1f).Within(1e-5f));
             DropAt(s, 5f);
-            p = s.Menu.transform.position;
-            Assert.That(Mathf.Sqrt((p.x - h.x) * (p.x - h.x) + (p.z - h.z) * (p.z - h.z)), Is.EqualTo(3f).Within(1e-3f));
+            Assert.That(Flat(CardCentre(s), h), Is.EqualTo(3f).Within(1e-3f));
+        }
+
+        [Test]
+        public void Menu_drop_places_the_card_from_its_centre()
+        {
+            var s = Build();
+            var h = s.Head.position;
+            var centre = new Vector3(h.x, 1.2f, h.z + .45f); // inside the clamp, on the 0.7 plane
+            DropCentreAt(s, centre);
+            Assert.That(Vector3.Distance(CardCentre(s), centre), Is.LessThan(1e-3f), "the centre stays where it was dropped");
+            var yaw = FreePlacement.FacingYawDeg(h.x, h.z, centre.x, centre.z, 0f);
+            Assert.That(Mathf.DeltaAngle(s.Menu.transform.eulerAngles.y, yaw), Is.EqualTo(0f).Within(.01f), "faces the head from its centre");
+            var tilt = FreePlacement.TiltDeg(h.y, centre.y, Flat(centre, h));
+            Assert.That(Mathf.DeltaAngle(s.Menu.transform.eulerAngles.x, tilt), Is.EqualTo(0f).Within(.01f), "tilted from its centre");
+        }
+
+        [Test]
+        public void Menu_scale_change_keeps_the_centre_fixed()
+        {
+            var s = Build();
+            var h = s.Head.position;
+            var near = new Vector3(h.x, 1.2f, h.z + .7f); // 0.7 plane
+            DropCentreAt(s, near);
+            Assert.That(s.Menu.transform.lossyScale.x, Is.EqualTo(.7f).Within(1e-5f));
+            var far = new Vector3(h.x, 1.2f, h.z + 1.0f); // across 0.775 m: 1.0 plane
+            DropCentreAt(s, far);
+            Assert.That(s.Menu.transform.lossyScale.x, Is.EqualTo(1f).Within(1e-5f));
+            Assert.That(Vector3.Distance(CardCentre(s), far), Is.LessThan(1e-3f), "scaled about the centre, not the corner");
+        }
+
+        [Test]
+        public void Menu_sorts_over_the_dock_by_default_and_like_a_panel_once_moved()
+        {
+            var s = Build();
+            var canvas = s.Menu.Canvas.GetComponent<Canvas>();
+            s.Workspace.OpenMenu();
+            Assert.That(canvas.sortingOrder, Is.EqualTo(20), "default seat: over the dock");
+            DropAt(s, 1.2f);
+            Assert.That(canvas.sortingOrder, Is.EqualTo(0), "dropped: a panel's base order, so a nearer panel draws over it");
+            s.Workspace.Reset();
+            s.Workspace.OpenMenu();
+            Assert.That(canvas.sortingOrder, Is.EqualTo(20), "reset: back over the dock");
+        }
+
+        [Test]
+        public void Menu_grab_strip_overhang_follows_the_scale()
+        {
+            var s = Build();
+            GrabStandIn(s);
+            var strip = (BoxCollider)Get(s.Menu, "_grabStrip");
+            s.Workspace.OpenMenu();
+            Assert.That(strip.size.y, Is.EqualTo((HoloStyle.GrabStripDepthMm + HoloStyle.GrabStripOverhangFor(.7f)) * .001f).Within(1e-5f));
+            DropAt(s, 1.2f); // 1.0 plane
+            Assert.That(strip.size.y, Is.EqualTo((HoloStyle.GrabStripDepthMm + HoloStyle.GrabStripOverhangFor(1f)) * .001f).Within(1e-5f));
+        }
+
+        [Test]
+        public void Mouse_ray_reaches_buttons_and_the_card_through_the_grab_volumes()
+        {
+            var s = Build();
+            var grab = GrabStandIn(s);
+            s.Menu.gameObject.AddComponent<Rigidbody>().isKinematic = true;
+            s.Workspace.OpenMenu();
+            Physics.SyncTransforms();
+            var card = s.Menu.Canvas;
+            var forward = card.forward;
+            RaycastHit From(Vector3 canvasPoint)
+            {
+                var at = card.TransformPoint(canvasPoint);
+                Assert.That(Physics.Raycast(at - forward * .3f, forward, out var hit, 1f), Is.True);
+                return hit;
+            }
+
+            var button = (RectTransform)s.Menu.QuitButton.transform;
+            var centre = card.InverseTransformPoint(button.TransformPoint(button.rect.center));
+            var onButton = From(centre);
+            Assert.That(s.Menu.IsCardBody(onButton.collider), Is.False, "the button's collider is the nearer hit, not the grab body");
+            var quits = 0;
+            AppQuit.Quit = () => quits++;
+            Assert.That(s.Menu.TryPress(onButton.collider), Is.True);
+            Assert.That(quits, Is.EqualTo(1));
+
+            var onCard = From(new Vector3(-AppMenu.WidthMm * .5f, 12f, 0f)); // the bottom margin, no button there
+            Assert.That(s.Menu.IsCardBody(onCard.collider), Is.True, "a press on the card background starts a move");
+            Assert.That(onCard.collider.gameObject, Is.SameAs(grab.Parts[0]));
+
+            var onTitle = From(new Vector3(-AppMenu.WidthMm * .5f, AppMenu.HeightMm - 6f, 0f));
+            Assert.That(s.Menu.IsCardBody(onTitle.collider), Is.True, "the title strip moves it too");
         }
 
         [Test]

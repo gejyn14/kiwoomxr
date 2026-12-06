@@ -32,7 +32,13 @@ namespace SpatialTrading.Components
         private const float Gap = 10f;
         private const float RowH = 29f;
         private const float DotMm = 12f;
-        private const int SortingOrder = 20; // over a flying panel's boost
+        /// <summary>At the default seat: over a flying panel's boost, so the card is never hidden by the dock it opens from.</summary>
+        public const int SeatSortingOrder = 20;
+        /// <summary>A dropped card sorts like a panel (their base order): UI writes no depth, so a higher order would draw it
+        /// over a panel that is physically nearer while poke and ray hit that panel.</summary>
+        public const int MovedSortingOrder = 0;
+        /// <summary>Same as <see cref="Spread.SpreadPanel"/>'s body: thick, and seated 1 mm behind the canvas plane.</summary>
+        public const float BodyDepthM = .02f;
 
         [SerializeField] private RectTransform _canvas;
         [SerializeField] private CanvasGroup _group;
@@ -52,7 +58,6 @@ namespace SpatialTrading.Components
         private bool _moving;
         private int _hovers;
         private Vector3 _grabStart;
-        private BoxCollider _cardHit;
 
         public event Action RecenterRequested, ResetRequested, QuitRequested;
         /// <summary>The root's world position on release, only when it moved at least <see cref="Spread.SpreadPanel.StillReleaseMeters"/>.</summary>
@@ -96,9 +101,32 @@ namespace SpatialTrading.Components
         {
             if (_grabbable != null) _grabbable.WhenPointerEventRaised -= OnGrabPointer;
             _grabbable = grabbable; _grabBody = body; _grabStrip = strip; _grabParts = grabParts ?? new GameObject[0]; _grabMark = mark;
+            SeatGrabColliders(transform.localScale.x);
             if (isActiveAndEnabled && _grabbable != null) _grabbable.WhenPointerEventRaised += OnGrabPointer;
             ShowGrabParts(IsOpen);
             SetGrabMarkLit();
+        }
+
+        /// <summary>Seats the grab colliders on the card (root-local metres; the root origin is the card's bottom-right corner).
+        /// The body sits just behind the canvas plane like a panel's, so the canvas (buttons, mouse and poke and ray UI) is always
+        /// the nearer hit and a hand grab never lands in front of a button. The top strip covers only the title area, with no
+        /// buttons under it, so it may stay at the plane and in front. Its overhang follows the scale as a panel's does.</summary>
+        private void SeatGrabColliders(float scale)
+        {
+            var w = WidthMm * .001f;
+            var h = HeightMm * .001f;
+            if (_grabBody != null)
+            {
+                _grabBody.size = new Vector3(w, h, BodyDepthM);
+                _grabBody.center = new Vector3(-w * .5f, h * .5f, BodyDepthM * .5f + .001f);
+            }
+            if (_grabStrip != null)
+            {
+                var overhang = HoloStyle.GrabStripOverhangFor(scale) * .001f;
+                var depth = HoloStyle.GrabStripDepthMm * .001f + overhang;
+                _grabStrip.size = new Vector3(HoloStyle.GrabStripWidthMm(WidthMm) * .001f, depth, .012f);
+                _grabStrip.center = new Vector3(-w * .5f, h + overhang - depth * .5f, -.006f);
+            }
         }
 
         private void ShowGrabParts(bool on)
@@ -170,7 +198,7 @@ namespace SpatialTrading.Components
             var canvas = go.GetComponent<Canvas>();
             canvas.renderMode = RenderMode.WorldSpace;
             canvas.worldCamera = eye;
-            canvas.sortingOrder = SortingOrder;
+            canvas.sortingOrder = SeatSortingOrder;
             _group = go.GetComponent<CanvasGroup>();
 
             var background = Holo.Card(_canvas, "Background", HoloStyle.PanelFill, HoloStyle.Alpha(HoloStyle.Cyan, .55f), HoloStyle.LineWidth, 12f, true);
@@ -194,13 +222,8 @@ namespace SpatialTrading.Components
             // Two lines at the 16 mm minimum text need 46.4 mm (Noto Sans KR line box 1.448 em); the box is 47.
             Hint("System hint", font, SystemHintText, Pad, hintY, WidthMm - 2 * Pad, HeightMm - hintY - 8f);
 
-            // The card swallows mouse presses that miss a button, so they never reach a panel behind it.
-            var cardHit = new GameObject("Background collider").AddComponent<BoxCollider>();
-            cardHit.transform.SetParent(_canvas, false);
-            cardHit.center = new Vector3(-WidthMm * .5f, HeightMm * .5f, 5f);
-            cardHit.size = new Vector3(WidthMm, HeightMm, 2f);
-            _cardHit = cardHit;
-            _colliders = new[] { Hit(_recenter), Hit(_reset), Hit(_quit), cardHit };
+            // A press that misses a button lands on the grab body behind the canvas (see IsCardBody), never on a panel behind the card.
+            _colliders = new[] { Hit(_recenter), Hit(_reset), Hit(_quit) };
 
             Show(default(LinkSnapshot));
             _canvas.gameObject.SetActive(false);
@@ -238,13 +261,15 @@ namespace SpatialTrading.Components
             return button;
         }
 
-        /// <summary>A press collider over the button (canvas millimetres; the button pivots on its centre).</summary>
+        /// <summary>A press collider over the button (canvas millimetres; the button pivots on its centre). Thin, from the canvas
+        /// plane 2 mm back: the nearer hit over the grab body behind it, and never in front of the canvas.</summary>
         private static BoxCollider Hit(Button button)
         {
             var rect = (RectTransform)button.transform;
             var c = new GameObject(button.name + " collider").AddComponent<BoxCollider>();
             c.transform.SetParent(rect, false);
-            c.size = new Vector3(rect.sizeDelta.x, rect.sizeDelta.y, 10f);
+            c.center = new Vector3(0f, 0f, 1f);
+            c.size = new Vector3(rect.sizeDelta.x, rect.sizeDelta.y, 2f);
             return c;
         }
 
@@ -281,15 +306,24 @@ namespace SpatialTrading.Components
             Holo.Paint(dot, c, c, 0f);
         }
 
-        /// <summary>Seats the card's bottom-right corner on <paramref name="bottomRight"/>, facing along <paramref name="rotation"/>, drawn at <paramref name="scale"/>.</summary>
-        public void Place(Vector3 bottomRight, Quaternion rotation, float scale)
+        /// <summary>Seats the card's bottom-right corner on <paramref name="bottomRight"/>, facing along <paramref name="rotation"/>, drawn at <paramref name="scale"/>.
+        /// <paramref name="moved"/> (a dropped pose): sorts like a panel instead of over the dock.</summary>
+        public void Place(Vector3 bottomRight, Quaternion rotation, float scale, bool moved = false)
         {
             transform.SetPositionAndRotation(bottomRight, rotation);
             transform.localScale = Vector3.one * scale;
+            if (_canvas != null)
+            {
+                var canvas = _canvas.GetComponent<Canvas>();
+                var order = moved ? MovedSortingOrder : SeatSortingOrder;
+                if (canvas != null && canvas.sortingOrder != order) canvas.sortingOrder = order;
+            }
+            SeatGrabColliders(scale);
         }
 
-        /// <summary>True for the card's own background collider (a press on it, between buttons, moves the card with the mouse).</summary>
-        public bool IsCardBody(Collider c) => c != null && c == _cardHit && c.gameObject.activeInHierarchy;
+        /// <summary>True for the grab volumes (body behind the card, title strip): a mouse press on one, between the buttons, moves the card.</summary>
+        public bool IsCardBody(Collider c) =>
+            c != null && (c == _grabBody || c == _grabStrip) && c.gameObject.activeInHierarchy;
 
         /// <summary>Mouse fallback: presses the button whose collider this is (its own click path, tick included); a press on
         /// the card between buttons is taken and does nothing. False for any other collider or a closed menu.</summary>

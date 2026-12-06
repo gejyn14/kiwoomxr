@@ -341,19 +341,29 @@ namespace SpatialTrading.Spread
         /// <summary>True while a dropped pose is stored: the menu reopens there, not above the 메뉴 button.</summary>
         public bool MenuMoved => _menuPose.HasValue;
 
-        /// <summary>The menu card was let go at <paramref name="world"/> (its bottom-right corner): the panel drop rules, clamped
-        /// to 0.40-3.0 m from the head, facing the wearer and tilted toward the eyes, scale by plane. Stored relative to the origin.</summary>
+        /// <summary>The menu card was let go with its bottom-right corner at <paramref name="world"/>. The panel drop rules apply
+        /// to the card's centre (so the facing and tilt are those of the card's middle and a scale change grows it about the
+        /// centre): clamped to 0.40-3.0 m from the head, facing the wearer and tilted toward the eyes, scale by plane. The corner
+        /// is backed out of that centre and stored relative to the origin.</summary>
         public void DropMenu(Vector3 world)
         {
             var head = _head != null ? _head.position : _originPosition;
             var fallbackYaw = _originRotation.eulerAngles.y;
-            var (x, z) = FreePlacement.ClampDistance(head.x, head.z, world.x, world.z, fallbackYaw);
+            var held = _menu.transform;
+            var w = AppMenu.WidthMm * .001f;
+            var h = AppMenu.HeightMm * .001f;
+            var centre = world + held.rotation * new Vector3(-w * .5f, h * .5f, 0f) * held.lossyScale.x;
+            var (x, z) = FreePlacement.ClampDistance(head.x, head.z, centre.x, centre.z, fallbackYaw);
             var plane = FreePlacement.PlaneFor(head.x, head.z, x, z);
+            var scale = SpreadLayout.ScaleFor(plane);
             var yaw = FreePlacement.FacingYawDeg(head.x, head.z, x, z, fallbackYaw);
             var horizontal = Mathf.Sqrt((x - head.x) * (x - head.x) + (z - head.z) * (z - head.z));
-            var pitch = FreePlacement.TiltDeg(head.y, world.y, horizontal);
-            var local = Quaternion.Inverse(_originRotation) * (new Vector3(x, world.y, z) - _originPosition);
-            _menuPose = (local, Mathf.DeltaAngle(fallbackYaw, yaw), pitch, SpreadLayout.ScaleFor(plane));
+            var pitch = FreePlacement.TiltDeg(head.y, centre.y, horizontal);
+            var yawDelta = Mathf.DeltaAngle(fallbackYaw, yaw);
+            var rotation = _originRotation * Quaternion.Euler(pitch, yawDelta, 0f);
+            var corner = new Vector3(x, centre.y, z) - rotation * new Vector3(-w * .5f, h * .5f, 0f) * scale;
+            var local = Quaternion.Inverse(_originRotation) * (corner - _originPosition);
+            _menuPose = (local, yawDelta, pitch, scale);
             PlaceMenu();
         }
 
@@ -365,7 +375,7 @@ namespace SpatialTrading.Spread
             if (_menuPose.HasValue)
             {
                 var f = _menuPose.Value;
-                _menu.Place(_originPosition + _originRotation * f.local, _originRotation * Quaternion.Euler(f.pitchDeg, f.yawDeg, 0f), f.scale);
+                _menu.Place(_originPosition + _originRotation * f.local, _originRotation * Quaternion.Euler(f.pitchDeg, f.yawDeg, 0f), f.scale, true);
                 return;
             }
             Vector3 topRight;
