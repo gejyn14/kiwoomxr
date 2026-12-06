@@ -6,9 +6,9 @@ using UnityEngine.UI;
 namespace SpatialTrading.Components
 {
     /// <summary>
-    /// The app menu: a fixed card that opens above the dock's ⚙ button. Title, the gateway and 키움 status lines (dot and
+    /// The app menu: a fixed card that opens above the dock's 메뉴 button. Title, the gateway and 키움 status lines (dot and
     /// text, from <see cref="MenuStatus"/>), then 정면으로 · 기본 배치로 and 앱 종료. It is not a <see cref="HoloPanel"/>: it
-    /// cannot be grabbed, resized or thrown away. Its bottom-right corner sits just above the ⚙ button and
+    /// cannot be grabbed, resized or thrown away. Its bottom-right corner sits just above the 메뉴 button and
     /// <see cref="NearerMm"/> nearer the viewer than the eye plane, so it draws and is poked in front of the panels.
     /// The editor's mouse fallback reaches the buttons through <see cref="TryPress"/> (one collider each).
     /// </summary>
@@ -16,7 +16,7 @@ namespace SpatialTrading.Components
     {
         public const float WidthMm = 300f;
         public const float HeightMm = 240f;
-        /// <summary>Gap between the ⚙ button's top edge and the card's bottom edge.</summary>
+        /// <summary>Gap between the 메뉴 button's top edge and the card's bottom edge.</summary>
         public const float LiftMm = 6f;
         /// <summary>How much nearer the viewer than the eye plane (and the dock) the card sits.</summary>
         public const float NearerMm = 30f;
@@ -99,7 +99,7 @@ namespace SpatialTrading.Components
             const float row1 = 111f, row2 = row1 + ButtonHeightMm + 8f;
             _recenter = ActionButton("정면으로", font, Pad, row1, half);
             _reset = ActionButton("기본 배치로", font, Pad + half + Gap, row1, half);
-            // Bottom-left, away from the ⚙ button under the card's bottom-right corner.
+            // Bottom-left, away from the 메뉴 button under the card's bottom-right corner.
             _quit = ActionButton("앱 종료", font, Pad, row2, half);
 
             // The card swallows mouse presses that miss a button, so they never reach a panel behind it.

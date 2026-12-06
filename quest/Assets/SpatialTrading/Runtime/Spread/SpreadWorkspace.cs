@@ -296,7 +296,7 @@ namespace SpatialTrading.Spread
 
         public bool MenuOpen => _menu != null && _menu.IsOpen;
 
-        /// <summary>Dock ⚙, M key or controller ≡. Ignored while the system menu has input focus.</summary>
+        /// <summary>Dock 메뉴, M key or controller ≡. Ignored while the system menu has input focus.</summary>
         public void ToggleMenu()
         {
             if (!_hasFocus) return;
@@ -304,7 +304,7 @@ namespace SpatialTrading.Spread
             else OpenMenu();
         }
 
-        /// <summary>Opens the app menu above the dock's ⚙ button with the current link lines.</summary>
+        /// <summary>Opens the app menu above the dock's 메뉴 button with the current link lines.</summary>
         public void OpenMenu()
         {
             if (_menu == null) return;
@@ -329,7 +329,7 @@ namespace SpatialTrading.Spread
             if (MenuOpen) _menu.Show(Link());
         }
 
-        /// <summary>Seats the menu's bottom-right corner just above the ⚙ button (which moves right as panels are dismissed),
+        /// <summary>Seats the menu's bottom-right corner just above the 메뉴 button (which moves right as panels are dismissed),
         /// <see cref="AppMenu.NearerMm"/> nearer than the eye plane, facing the workspace forward.</summary>
         private void PlaceMenu()
         {
@@ -345,7 +345,7 @@ namespace SpatialTrading.Spread
             }
             else
             {
-                // No dock: where its ⚙ button sits with nothing dismissed.
+                // No dock: where its 메뉴 button sits with nothing dismissed.
                 var local = SpreadDock.LocalTopLeft + new Vector3((SpreadLayout.DockWidthMm(0) - SpreadDock.PadMm) * .001f,
                     -(SpreadDock.HeightMm - SpreadDock.ButtonHeightMm) * .5f * .001f, 0f);
                 topRight = _originPosition + _originRotation * local;
@@ -355,7 +355,7 @@ namespace SpatialTrading.Spread
 
         // ---------- input focus (system menu) ----------
 
-        /// <summary>False while the Quest system menu (Meta button, palm pinch) holds input focus.</summary>
+        /// <summary>False while the Quest system menu (Meta button, right palm pinch) holds input focus.</summary>
         public bool HasInputFocus => _hasFocus;
 
         /// <summary>
@@ -459,7 +459,7 @@ namespace SpatialTrading.Spread
                 if (keyboard.digit3Key.wasPressedThisFrame) SelectInstrument(TraderCatalog.Charts[2]);
                 if (keyboard.digit4Key.wasPressedThisFrame) SelectInstrument(TraderCatalog.Charts[3]);
             }
-            if (OVRInput.GetDown(OVRInput.Button.Start)) ToggleMenu(); // left controller ≡
+            if (OVRInput.GetDown(OVRInput.Button.Start)) ToggleMenu(); // left controller ≡, or a left-hand palm pinch
             if (!XRSettings.isDeviceActive) UpdateMouse();
         }
 

@@ -9,7 +9,7 @@ namespace SpatialTrading.Spread
 {
     /// <summary>
     /// Always-visible restore dock under the left end of the eye row: one button per dismissed panel (short name), then
-    /// "기본 배치로" and the app menu button (⚙) last. It grows to the right with its content, stays flat and follows the
+    /// "기본 배치로" and the app menu button (메뉴) last. It grows to the right with its content, stays flat and follows the
     /// workspace origin and rotation.
     /// The editor's mouse fallback reaches the buttons through <see cref="TryPress"/> (one collider each).
     /// </summary>
@@ -43,7 +43,7 @@ namespace SpatialTrading.Spread
 
         public RectTransform Canvas => _canvas;
         public Entry[] Entries => _entries;
-        /// <summary>The ⚙ button: the app menu opens just above it.</summary>
+        /// <summary>The 메뉴 button: the app menu opens just above it.</summary>
         public RectTransform MenuButtonRect => Array.Find(_entries, e => e != null && e.Kind == EntryKind.Menu)?.Rect;
 
         /// <summary>Builds one button (and collider) per panel, the reset button and the menu button; the scene generator
@@ -135,7 +135,7 @@ namespace SpatialTrading.Spread
             return false;
         }
 
-        /// <summary>Shows a button for each dismissed panel, then "기본 배치로" and ⚙ (always), and sizes the dock to fit.</summary>
+        /// <summary>Shows a button for each dismissed panel, then "기본 배치로" and 메뉴 (always), and sizes the dock to fit.</summary>
         public void Refresh()
         {
             if (_canvas == null) return;
