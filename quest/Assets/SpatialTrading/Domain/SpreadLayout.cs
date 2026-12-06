@@ -74,8 +74,8 @@ namespace SpatialTrading.Domain
 
         public static float CellMetersFor(Plane p) => p == Plane.Hand ? HandCellMeters : CellMeters;
 
-        /// <summary>Restore dock width in mm: padding, one 64 mm button plus 8 mm gap per dismissed panel, "기본 배치로" (150 mm).</summary>
-        public static float DockWidthMm(int dismissedCount) => 24f + dismissedCount * (64f + 8f) + 150f;
+        /// <summary>Dock width in mm: padding, one 64 mm button plus 8 mm gap per dismissed panel, "기본 배치로" (150 mm), the menu button (8 + 64 mm).</summary>
+        public static float DockWidthMm(int dismissedCount) => 24f + dismissedCount * (64f + 8f) + 150f + (8f + 64f);
 
         /// <summary>False for panels that live only while open (the article): no dock button, no tray icon.</summary>
         public static bool Docked(PanelId id) => id != PanelId.Article;

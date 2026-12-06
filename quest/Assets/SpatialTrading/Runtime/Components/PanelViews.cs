@@ -399,4 +399,54 @@ namespace SpatialTrading.Components
             return new OrderView(types, price, prepare, lockReason, badge, quantityLocked: true, sellLocked: ticket.SellLocked);
         }
     }
+
+    /// <summary>What the menu needs to know about the gateway link, copied out of the live state.</summary>
+    public readonly struct LinkSnapshot
+    {
+        public readonly bool Preview;
+        public readonly bool Streaming;
+        public readonly string LinkReason;
+        public readonly string BrokerReason;
+        public readonly bool HeartbeatLost;
+        public readonly double? HeartbeatAgeSeconds;
+
+        public LinkSnapshot(bool preview, bool streaming, string linkReason, string brokerReason, bool heartbeatLost, double? heartbeatAgeSeconds)
+        {
+            Preview = preview;
+            Streaming = streaming;
+            LinkReason = linkReason;
+            BrokerReason = brokerReason;
+            HeartbeatLost = heartbeatLost;
+            HeartbeatAgeSeconds = heartbeatAgeSeconds;
+        }
+    }
+
+    public enum StatusDot { Live, Pending, Off }
+
+    /// <summary>The menu's two link status lines. Pure.</summary>
+    public static class MenuStatus
+    {
+        public const string PreviewText = "미리보기 · 게이트웨이 없음";
+        public const string GatewayDown = "게이트웨이 연결 끊김";
+        public const string GatewayConnecting = "게이트웨이 연결 중";
+        public const string GatewayUp = "게이트웨이 연결됨";
+        public const string KiwoomUnknown = "키움 알 수 없음";
+        public const string KiwoomDown = "키움 연결 끊김";
+
+        public static (string text, StatusDot dot) Gateway(LinkSnapshot s)
+        {
+            if (s.Preview) return (PreviewText, StatusDot.Off);
+            if (s.LinkReason != null || s.HeartbeatLost) return (GatewayDown, StatusDot.Off);
+            if (s.Streaming && s.HeartbeatAgeSeconds == null) return (GatewayConnecting, StatusDot.Pending);
+            return (GatewayUp, StatusDot.Live);
+        }
+
+        public static (string text, StatusDot dot) Kiwoom(LinkSnapshot s)
+        {
+            if (Gateway(s).dot != StatusDot.Live) return (KiwoomUnknown, StatusDot.Off);
+            if (s.BrokerReason != null) return (KiwoomDown, StatusDot.Off);
+            var age = (long)Math.Floor(Math.Max(0d, s.HeartbeatAgeSeconds ?? 0d));
+            return ("키움 연결됨 · " + age.ToString(CultureInfo.InvariantCulture) + "초 전", StatusDot.Live);
+        }
+    }
 }

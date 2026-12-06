@@ -239,9 +239,9 @@ namespace SpatialTrading.Tests
 
         [Test] public void DockWidthGrowsWithDismissedPanels()
         {
-            Assert.That(SpreadLayout.DockWidthMm(0), Is.EqualTo(174f));
-            Assert.That(SpreadLayout.DockWidthMm(1), Is.EqualTo(246f));
-            Assert.That(SpreadLayout.DockWidthMm(5), Is.EqualTo(534f));
+            Assert.That(SpreadLayout.DockWidthMm(0), Is.EqualTo(246f));
+            Assert.That(SpreadLayout.DockWidthMm(1), Is.EqualTo(318f));
+            Assert.That(SpreadLayout.DockWidthMm(5), Is.EqualTo(606f));
         }
 
         [Test] public void KospiIsAnIndex()
