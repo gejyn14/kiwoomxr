@@ -436,8 +436,8 @@ namespace SpatialTrading.Components
         public static (string text, StatusDot dot) Gateway(LinkSnapshot s)
         {
             if (s.Preview) return (PreviewText, StatusDot.Off);
-            if (s.LinkReason != null || s.HeartbeatLost) return (GatewayDown, StatusDot.Off);
-            if (s.Streaming && s.HeartbeatAgeSeconds == null) return (GatewayConnecting, StatusDot.Pending);
+            if (s.LinkReason != null || s.HeartbeatLost || !s.Streaming) return (GatewayDown, StatusDot.Off);
+            if (s.HeartbeatAgeSeconds == null) return (GatewayConnecting, StatusDot.Pending);
             return (GatewayUp, StatusDot.Live);
         }
 
@@ -445,7 +445,7 @@ namespace SpatialTrading.Components
         {
             if (Gateway(s).dot != StatusDot.Live) return (KiwoomUnknown, StatusDot.Off);
             if (s.BrokerReason != null) return (KiwoomDown, StatusDot.Off);
-            var age = (long)Math.Floor(Math.Max(0d, s.HeartbeatAgeSeconds ?? 0d));
+            var age = (long)Math.Floor(Math.Max(0d, s.HeartbeatAgeSeconds.Value));
             return ("키움 연결됨 · " + age.ToString(CultureInfo.InvariantCulture) + "초 전", StatusDot.Live);
         }
     }

@@ -33,9 +33,13 @@ namespace SpatialTrading.Tests
         public void HeartbeatMeansConnected() =>
             Assert.That(MenuStatus.Gateway(Snap(age: 1)), Is.EqualTo(("게이트웨이 연결됨", StatusDot.Live)));
 
-        [Test]
-        public void NotStreamingWithoutHeartbeatIsConnected() =>
-            Assert.That(MenuStatus.Gateway(Snap(streaming: false)), Is.EqualTo(("게이트웨이 연결됨", StatusDot.Live)));
+        [TestCase(null)][TestCase(1.0)][TestCase(300.0)]
+        public void NotStreamingIsDisconnected(double? age)
+        {
+            var s = Snap(streaming: false, age: age);
+            Assert.That(MenuStatus.Gateway(s), Is.EqualTo(("게이트웨이 연결 끊김", StatusDot.Off)));
+            Assert.That(MenuStatus.Kiwoom(s), Is.EqualTo(("키움 알 수 없음", StatusDot.Off)));
+        }
 
         [Test]
         public void KiwoomUnknownWhenGatewayDown() =>
