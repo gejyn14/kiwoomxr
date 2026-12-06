@@ -36,15 +36,17 @@ Quest 3 eye tracking is not an input capability. “Selected visual context” m
 | Rotate | Grab the round handle above the top edge and drag sideways: 0.5 m is one full turn, right turns clockwise seen from above; past 180° the back shows the panel mirrored. A turned panel stays upright and keeps its angle when moved; 기본 배치로 and restore undo it | Mouse drag on the handle |
 | Dismiss | Press the × at the right end of the panel's top bar, or flick the panel (about 1.2 m/s over 0.15 m); both take the same path: it flies off and fades with a short whoosh | Click the × (the mouse hit-tests it), or a fast mouse drag |
 | Restore | Press the panel's icon in the always-visible dock (a thin bar under the top row's left end) | Click the icon (dock buttons have colliders) |
-| Reset | 기본 배치로 at the end of the dock | `R`, or click it in the dock |
+| Reset | 기본 배치로 near the end of the dock (also in the menu) | `R`, or click it in the dock |
+| Menu | ⚙ at the dock's right end, or the left controller's ≡ button, opens a card above the ⚙ (press again to close): the gateway and 키움 status lines, 정면으로 (recenter the spread ahead of you), 기본 배치로, and 앱 종료 (quits at once, no confirmation). Each action closes the menu. It cannot be grabbed, resized or thrown away | `M`, or click ⚙ and the menu's buttons (they have colliders) |
+| System menu | The Meta button or a palm pinch opens the Quest system menu: while it has focus the spread, the dock and the menu dim and ignore input (a grab in progress ends as a release would) until you return; layout and the menu stay as they were | None (Quest only) |
 | Select instrument | Poke or ray on a 관심종목 row; the big chart, 호가 and 주문 follow | `1`-`4` select 키움증권, 삼성전자, SK하이닉스, 코스피; click a row |
 | Tap headline | Poke or ray on a 뉴스 row: the 기사 panel opens beside 뉴스 (same plane and angle; an open one keeps its place) and shows the article, a page at a time (◀ p/n ▶), or the filing's type line. 원문 열기 leaves the app for the browser at the original article. The 기사 panel has no dock or tray icon; ×, a flick or 기본 배치로 closes it | Click a row |
 
-Every control has a target of at least 55 mm on the eye plane and dock, and at least 32 canvas mm (about 22 mm physical, Meta's poke minimum) on the 0.7x hand plane (the Validate step checks both, for each panel on its default plane; a panel moved to the other plane is not re-checked). Every control also has a cyan hover glow and press feedback, and a short tick sound on a successful press. The palm tray is off by default so a palm-up gesture cannot collide with the Quest system menu; its code remains as a dev aid (`T`, or controller Y, pins the tray ahead of the head) and palm detection can be switched on in the component. Without an XR device the workspace follows the camera until it has held still for 10 frames or a drag starts, then pins once. After a Quest system recenter the existing tracking-origin listener places the spread in front of the headset again.
+Every control has a target of at least 55 mm on the eye plane, the dock and the menu, and at least 32 canvas mm (about 22 mm physical, Meta's poke minimum) on the 0.7x hand plane (the Validate step checks both, for each panel on its default plane; a panel moved to the other plane is not re-checked). Every control also has a cyan hover glow and press feedback, and a short tick sound on a successful press. The palm tray is off by default so a palm-up gesture cannot collide with the Quest system menu; its code remains as a dev aid (`T`, or controller Y, pins the tray ahead of the head) and palm detection can be switched on in the component. Without an XR device the workspace follows the camera until it has held still for 10 frames or a drag starts, then pins once. After a Quest system recenter the existing tracking-origin listener places the spread in front of the headset again.
 
-Editor keys: `R` reset layout, `1`-`4` select 관심종목 rows, `T` (and the controller Y button) pins the palm tray as a dev aid, even though palm detection is off by default.
+Editor keys: `R` reset layout, `M` open or close the menu, `1`-`4` select 관심종목 rows, `T` (and the controller Y button) pins the palm tray as a dev aid, even though palm detection is off by default.
 
-The mouse backup can press the dock's buttons and select 관심종목 rows (they have colliders), but it still cannot press the other canvas buttons: 1D / 4H, the 유형 order type buttons, 매수 준비 and 확인. In an editor without the simulator those need the simulator's controller ray or a headset.
+The mouse backup can press the dock's buttons, the menu's buttons and select 관심종목 rows (they have colliders), but it still cannot press the other canvas buttons: 1D / 4H, the 유형 order type buttons, 매수 준비 and 확인. In an editor without the simulator those need the simulator's controller ray or a headset.
 
 ### Manual headset checks (not provable from the editor)
 
@@ -61,6 +63,8 @@ Also on the headset:
 - Flick-throw a panel, and press its ×: both fly off, fade and whoosh. Close the order panel during a preview: the preview is cancelled.
 - Drag the corner handle: the size changes in whole cells and snaps on release.
 - The dock stays visible; pressing an icon restores that panel; 기본 배치로 resets the layout. The palm-up gesture does nothing by default.
+- ⚙ and the left controller's ≡ open and close the menu above the ⚙; its status lines match the link; 정면으로, 기본 배치로 and 앱 종료 work and close it.
+- Open the Quest system menu (Meta button, palm pinch): the spread dims and nothing can be grabbed or pressed; back in the app, brightness and input return.
 - Poke and ray work on 1D / 4H, the 유형 buttons, 매수 준비, 확인 and 관심종목 row selection; the tick sounds on each press.
 - During market hours: LIVE labels and book depth.
 

@@ -217,7 +217,9 @@ namespace SpatialTrading.Editor
             var panels = ((PanelId[])Enum.GetValues(typeof(PanelId))).Select(id => BuildPanel(id, layout[id], eye)).ToArray();
             foreach (var panel in panels) panel.Bind(workspace);
             var dock = BuildDock(workspace, eye);
-            workspace.Configure(head, eye, market, tray, panels, dock);
+            var menu = BuildMenu(dock, eye);
+            workspace.Configure(head, eye, market, tray, panels, dock, menu, RigInteractors(rig));
+            app.AddComponent<FocusGuard>().Configure(workspace);
             BuildTray(tray, workspace, eye);
             // Default-dismissed panels (the article) are saved hidden; the runtime shows them on demand.
             foreach (var panel in panels) if (layout.IsDismissed(panel.Id)) panel.gameObject.SetActive(false);
@@ -231,7 +233,7 @@ namespace SpatialTrading.Editor
                 throw new BuildFailedException("Could not save Trader Spread scene.");
             EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
             AssetDatabase.SaveAssets();
-            Debug.Log("[M1] Trader Spread scene generated: " + panels.Length + " grabbable panels (watchlist, chart, order book, news, balance on the eye plane; order on the hand plane; the article saved hidden, opened beside news), palm tray, vendor poke/ray/grab interactors.");
+            Debug.Log("[M1] Trader Spread scene generated: " + panels.Length + " grabbable panels (watchlist, chart, order book, news, balance on the eye plane; order on the hand plane; the article saved hidden, opened beside news), the dock with its ⚙ app menu (saved closed), palm tray, vendor poke/ray/grab interactors.");
         }
 
         /// <summary>
@@ -363,8 +365,10 @@ namespace SpatialTrading.Editor
         }
 
         /// <summary>Whether the 55 mm spin grab square of a default eye-plane panel, at the given side, overlaps another
-        /// default eye-plane panel or the dock (at its widest). Workspace metres. Default-dismissed panels (the article)
-        /// never sit at their default rect, so they neither test nor count as neighbours.</summary>
+        /// default eye-plane panel or the dock at its widest while this panel is shown (every other docked panel dismissed;
+        /// a shown panel never has its own dock button, so the all-dismissed dock never sits beside its spin handle).
+        /// Workspace metres. Default-dismissed panels (the article) never sit at their default rect, so they neither test
+        /// nor count as neighbours.</summary>
         private static bool SpinSquareHitsOthers(PanelId id, PanelRect rect, bool below, bool right)
         {
             var layout = SpreadLayout.TraderDefault();
@@ -383,7 +387,7 @@ namespace SpatialTrading.Editor
                 if (x0 < (o.X + o.Width) * cell && x1 > o.X * cell && y0 < (o.Y + o.Height) * cell && y1 > o.Y * cell) return true;
             }
             var top = SpreadDock.LocalTopLeft;
-            var dockRight = top.x + SpreadLayout.DockWidthMm(DockedCount) * .001f;
+            var dockRight = top.x + SpreadLayout.DockWidthMm(DockedCount - (SpreadLayout.Docked(id) ? 1 : 0)) * .001f;
             var dockBottom = top.y - SpreadDock.HeightMm * .001f;
             return x0 < dockRight && x1 > top.x && y0 < top.y && y1 > dockBottom;
         }
@@ -432,6 +436,45 @@ namespace SpatialTrading.Editor
             QuickActionsAPI.AddRayCanvasInteraction(canvasObject);
             return dock;
         }
+
+        /// <summary>The app menu card (its own world canvas with poke and ray canvas interactions), saved closed with its
+        /// bottom-right corner where <see cref="SpreadWorkspace"/> opens it: above the dock's ⚙ button, nearer the viewer.</summary>
+        private static AppMenu BuildMenu(SpreadDock dock, Camera eye)
+        {
+            var root = new GameObject("App Menu");
+            var menu = root.AddComponent<AppMenu>();
+            menu.Configure(_font, eye);
+            var canvasObject = menu.Canvas.gameObject;
+            canvasObject.SetActive(true); // bound open, as it will be used; saved closed
+            QuickActionsAPI.AddPokeCanvasInteraction(canvasObject);
+            QuickActionsAPI.AddRayCanvasInteraction(canvasObject);
+            canvasObject.SetActive(false);
+            root.transform.SetPositionAndRotation(MenuCorner(dock), Quaternion.identity);
+            return menu;
+        }
+
+        /// <summary>Where the open menu's bottom-right corner goes (as SpreadWorkspace.PlaceMenu, authoring origin, no yaw):
+        /// <see cref="AppMenu.LiftMm"/> above the ⚙ button's top-right corner and <see cref="AppMenu.NearerMm"/> nearer.</summary>
+        private static Vector3 MenuCorner(SpreadDock dock)
+        {
+            var corners = new Vector3[4];
+            dock.MenuButtonRect.GetWorldCorners(corners);
+            return corners[2] + new Vector3(0f, AppMenu.LiftMm * .001f, -AppMenu.NearerMm * .001f);
+        }
+
+        /// <summary>The rig's poke, ray and grab interactor objects, which the workspace switches off while the system menu
+        /// has input focus.</summary>
+        private static GameObject[] RigInteractors(OVRCameraRig rig) =>
+            rig.GetComponentsInChildren<PokeInteractor>(true).Select(i => i.gameObject)
+                .Concat(rig.GetComponentsInChildren<RayInteractor>(true).Select(i => i.gameObject))
+                .Concat(GrabInteractors(rig))
+                .Distinct().ToArray();
+
+        private static System.Collections.Generic.IEnumerable<GameObject> GrabInteractors(OVRCameraRig rig) =>
+            rig.GetComponentsInChildren<GrabInteractor>(true).Select(i => i.gameObject)
+                .Concat(rig.GetComponentsInChildren<Oculus.Interaction.HandGrab.HandGrabInteractor>(true).Select(i => i.gameObject))
+                .Concat(rig.GetComponentsInChildren<DistanceGrabInteractor>(true).Select(i => i.gameObject))
+                .Concat(rig.GetComponentsInChildren<Oculus.Interaction.HandGrab.DistanceHandGrabInteractor>(true).Select(i => i.gameObject));
 
         /// <summary>The restore tray: a canvas with "기본 배치로" (poke/ray) and one grabbable icon per panel.</summary>
         private static void BuildTray(PalmTray tray, SpreadWorkspace workspace, Camera eye)
@@ -611,6 +654,8 @@ namespace SpatialTrading.Editor
                 throw new BuildFailedException("Android must use ARM64 IL2CPP.");
 
             ValidateDock();
+            ValidateMenu();
+            ValidateFocus(rig);
             var panels = Object.FindObjectsByType<SpreadPanel>(FindObjectsInactive.Include, FindObjectsSortMode.None);
             var panelCount = Enum.GetValues(typeof(PanelId)).Length;
             if (panels.Length != panelCount) throw new BuildFailedException("Expected " + panelCount + " SpreadPanels, found " + panels.Length + ".");
@@ -666,8 +711,9 @@ namespace SpatialTrading.Editor
             Debug.Log("[M1] Static scene/build validation passed. This does not validate headset behavior.");
         }
 
-        /// <summary>The dock exists, the palm gesture is off, every dock button is at least 55 mm, and the dock (at its
-        /// widest, every docked panel dismissed) clears every shown eye-plane panel's default rect.</summary>
+        /// <summary>The dock exists, the palm gesture is off, its entries are the panel buttons, 기본 배치로 and the menu
+        /// button (last), every dock button is at least 55 mm, and the dock (at its widest, every docked panel dismissed)
+        /// clears every shown eye-plane panel's default rect.</summary>
         private static void ValidateDock()
         {
             var docks = Object.FindObjectsByType<SpreadDock>(FindObjectsInactive.Include, FindObjectsSortMode.None);
@@ -677,7 +723,14 @@ namespace SpatialTrading.Editor
                 throw new BuildFailedException("Palm gesture detection must be off by default.");
             var entries = dock.Entries;
             var dockedCount = DockedCount;
-            if (entries.Length != dockedCount + 1) throw new BuildFailedException("Dock needs a button per docked panel plus the reset button.");
+            if (entries.Length != dockedCount + 2) throw new BuildFailedException("Dock needs a button per docked panel, the reset button and the menu button.");
+            for (var i = 0; i < entries.Length; i++)
+            {
+                var want = i < dockedCount ? SpreadDock.EntryKind.Panel : i == dockedCount ? SpreadDock.EntryKind.Reset : SpreadDock.EntryKind.Menu;
+                if (entries[i] == null || entries[i].Kind != want)
+                    throw new BuildFailedException("Dock entries must be the panel buttons, then 기본 배치로, then the menu button (one, last).");
+            }
+            if (dock.MenuButtonRect != entries[entries.Length - 1].Rect) throw new BuildFailedException("The dock's menu button is not its last entry.");
             foreach (var entry in entries)
             {
                 if (entry == null || entry.Button == null || entry.Rect == null || entry.Collider == null)
@@ -706,6 +759,120 @@ namespace SpatialTrading.Editor
                 var overlapY = bottom < (r.Y + r.Height) * cell && top > r.Y * cell;
                 if (overlapX && overlapY) throw new BuildFailedException("Dock overlaps the default " + id + " panel.");
             }
+        }
+
+        /// <summary>
+        /// The app menu: one card, bound to the workspace, saved closed, flat, with a world-space canvas carrying poke and
+        /// ray canvas bindings, seated where the workspace opens it (just above the dock's ⚙ button, nearer the viewer). Its
+        /// texts (and the ⚙ label) use the project font, which has every glyph of the menu's copy. A copy is opened in a
+        /// scratch preview scene (the saved scene is never touched) with each kind of link line: every line fits its row,
+        /// every button is at least 55 mm with press feedback and inside the card, and the open card clears the dock. The
+        /// card follows the ⚙ button sideways as the dock grows, so clearing it here clears it at every dock width.
+        /// </summary>
+        private static void ValidateMenu()
+        {
+            var menus = Object.FindObjectsByType<AppMenu>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+            if (menus.Length != 1 || menus[0].Canvas == null) throw new BuildFailedException("Expected one AppMenu with its card canvas.");
+            var menu = menus[0];
+            var workspace = Object.FindFirstObjectByType<SpreadWorkspace>();
+            if (new SerializedObject(workspace).FindProperty("_menu").objectReferenceValue != menu)
+                throw new BuildFailedException("The workspace is not bound to the app menu.");
+            if (menu.IsOpen) throw new BuildFailedException("The app menu must be saved closed.");
+            var canvas = menu.Canvas.GetComponent<Canvas>();
+            if (canvas == null || canvas.renderMode != RenderMode.WorldSpace || canvas.worldCamera == null || canvas.GetComponent<GraphicRaycaster>() == null ||
+                canvas.GetComponentsInChildren<PointableCanvas>(true).Length != 2 ||
+                canvas.GetComponentsInChildren<PokeInteractable>(true).Length == 0 || canvas.GetComponentsInChildren<RayInteractable>(true).Length == 0)
+                throw new BuildFailedException("App menu canvas is missing world-space or poke/ray bindings.");
+            var dock = Object.FindFirstObjectByType<SpreadDock>();
+            if (!Flat(menu.transform.rotation) || (menu.transform.position - MenuCorner(dock)).sqrMagnitude > 1e-8f)
+                throw new BuildFailedException("The app menu is not flat and seated above the dock's menu button.");
+
+            var font = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(Generated + "/NotoSansKR.asset");
+            if (font == null) throw new BuildFailedException("Project font missing: " + Generated + "/NotoSansKR.asset");
+            var gearLabel = dock.MenuButtonRect.GetComponentInChildren<TMP_Text>(true);
+            var texts = menu.GetComponentsInChildren<TMP_Text>(true).Append(gearLabel).ToArray();
+            foreach (var text in texts)
+                if (text == null || text.font != font) throw new BuildFailedException("App menu text " + (text != null ? text.name : "(none)") + " must use the project font.");
+            var live = new LinkSnapshot(false, true, null, null, false, 15d);
+            var copy = string.Concat(texts.Select(t => t.text)) + MenuStatus.PreviewText + MenuStatus.GatewayDown + MenuStatus.GatewayConnecting +
+                MenuStatus.GatewayUp + MenuStatus.KiwoomUnknown + MenuStatus.KiwoomDown + MenuStatus.Kiwoom(live).text + "0123456789";
+            if (!font.HasCharacters(copy, out uint[] missing, false, true))
+                throw new BuildFailedException("The project font has no glyph for " +
+                    string.Join(" ", (missing ?? new uint[0]).Select(c => "U+" + c.ToString("X4"))) + " in the app menu's copy.");
+
+            var samples = new[]
+            {
+                default(LinkSnapshot), // gateway down, 키움 unknown
+                new LinkSnapshot(true, false, null, null, false, null), // preview
+                new LinkSnapshot(false, true, null, null, false, null), // connecting
+                live, // connected, oldest live heartbeat
+                new LinkSnapshot(false, true, null, "SYNTHETIC", false, 1d), // 키움 down
+            };
+            var dockCorners = new Vector3[4];
+            dock.Canvas.GetWorldCorners(dockCorners);
+            var scratch = EditorSceneManager.NewPreviewScene();
+            try
+            {
+                var host = new GameObject("Validation host");
+                UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(host, scratch);
+                var open = Object.Instantiate(menu.gameObject, host.transform, true).GetComponent<AppMenu>(); // keeps the saved pose
+                var card = open.Canvas;
+                var corners = new Vector3[4];
+                foreach (var sample in samples)
+                {
+                    open.Show(sample);
+                    if (!open.IsOpen) throw new BuildFailedException("The app menu did not open.");
+                    foreach (var text in card.GetComponentsInChildren<TMP_Text>(false))
+                    {
+                        text.ForceMeshUpdate();
+                        if (text.preferredWidth > text.rectTransform.rect.width + 1e-3f)
+                            throw new BuildFailedException("App menu text \"" + text.text + "\" is " + text.preferredWidth.ToString("0.#") +
+                                " mm wide, over its " + text.rectTransform.rect.width.ToString("0.#") + " mm row.");
+                    }
+                    var buttons = card.GetComponentsInChildren<Button>(false);
+                    if (buttons.Length != 3 || !buttons.Contains(open.RecenterButton) || !buttons.Contains(open.ResetButton) || !buttons.Contains(open.QuitButton))
+                        throw new BuildFailedException("The open app menu must show exactly 정면으로, 기본 배치로 and 앱 종료.");
+                    foreach (var b in buttons)
+                    {
+                        var r = (RectTransform)b.transform;
+                        if (r.rect.width < 55f - 1e-3f || r.rect.height < 55f - 1e-3f)
+                            throw new BuildFailedException("App menu button " + b.name + " is " + r.rect.width.ToString("0.#") + " × " +
+                                r.rect.height.ToString("0.#") + ", under 55 mm.");
+                        if (b.GetComponent<ButtonFeedback>() == null) throw new BuildFailedException("App menu button " + b.name + " has no press feedback.");
+                        r.GetWorldCorners(corners);
+                        foreach (var c in corners)
+                        {
+                            var local = card.InverseTransformPoint(c);
+                            if (!card.rect.Contains(local)) throw new BuildFailedException("App menu button " + b.name + " reaches outside the card.");
+                        }
+                    }
+                    card.GetWorldCorners(corners);
+                    if (corners[0].x < dockCorners[2].x && corners[2].x > dockCorners[0].x &&
+                        corners[0].y < dockCorners[2].y && corners[2].y > dockCorners[0].y)
+                        throw new BuildFailedException("The open app menu overlaps the dock.");
+                }
+            }
+            finally { EditorSceneManager.ClosePreviewScene(scratch); }
+        }
+
+        /// <summary>The focus guard is on the workspace, and the workspace holds every poke, ray and grab interactor object
+        /// of the rig (and nothing else) to switch off while the system menu has input focus.</summary>
+        private static void ValidateFocus(OVRCameraRig rig)
+        {
+            var workspace = Object.FindFirstObjectByType<SpreadWorkspace>();
+            var guards = Object.FindObjectsByType<FocusGuard>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+            if (guards.Length != 1 || guards[0].Workspace != workspace || !guards[0].enabled || !guards[0].gameObject.activeInHierarchy)
+                throw new BuildFailedException("Expected one enabled FocusGuard bound to the workspace.");
+            if (!GrabInteractors(rig).Any()) throw new BuildFailedException("The rig has no grab interactor.");
+            var list = new SerializedObject(workspace).FindProperty("_interactors");
+            if (list == null || !list.isArray || list.arraySize == 0) throw new BuildFailedException("The workspace has no rig interactors to switch off.");
+            var bound = Enumerable.Range(0, list.arraySize).Select(i => list.GetArrayElementAtIndex(i).objectReferenceValue as GameObject).ToArray();
+            foreach (var go in bound)
+                if (go == null || !go.transform.IsChildOf(rig.transform))
+                    throw new BuildFailedException("Every workspace interactor entry must be an object under the rig.");
+            var want = RigInteractors(rig);
+            if (bound.Length != want.Length || want.Any(go => !bound.Contains(go)))
+                throw new BuildFailedException("The workspace must hold the rig's poke, ray and grab interactors (" + want.Length + "), found " + bound.Length + ".");
         }
 
         /// <summary>
