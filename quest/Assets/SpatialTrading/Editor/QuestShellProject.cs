@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Meta.XR;
@@ -451,9 +452,42 @@ namespace SpatialTrading.Editor
             var canvasObject = menu.Canvas.gameObject;
             canvasObject.SetActive(true); // bound open, as it will be used; saved closed
             AddCanvasInteractions(canvasObject);
-            canvasObject.SetActive(false);
             root.transform.localScale = Vector3.one * AppMenu.Scale; // before MenuCorner: the corners are world positions
             root.transform.SetPositionAndRotation(MenuCorner(dock), Quaternion.identity);
+
+            // Grabbed like a panel: hand grab on the whole card, ray grab on a top strip only. The root origin is the card's
+            // bottom-right corner, so the card's centre is (-W/2, H/2) mm (root-local metres).
+            var cardW = AppMenu.WidthMm * .001f;
+            var cardH = AppMenu.HeightMm * .001f;
+            var body = root.AddComponent<Rigidbody>();
+            var bodyCollider = new GameObject("Menu grab body").AddComponent<BoxCollider>();
+            bodyCollider.transform.SetParent(root.transform, false);
+            bodyCollider.center = new Vector3(-cardW * .5f, cardH * .5f, -.006f);
+            bodyCollider.size = new Vector3(cardW, cardH, .012f);
+            var parts = new List<GameObject> { bodyCollider.gameObject };
+            parts.AddRange(QuickActionsAPI.AddGrabInteraction(root));
+            parts.AddRange(QuickActionsAPI.AddRayGrabInteraction(root));
+            ConfigureGrab(root, body);
+            var strip = new GameObject("Grab bar").AddComponent<BoxCollider>();
+            strip.transform.SetParent(root.transform, false);
+            var overhang = HoloStyle.GrabStripOverhangFor(AppMenu.Scale) * .001f;
+            var stripDepth = HoloStyle.GrabStripDepthMm * .001f + overhang;
+            strip.size = new Vector3(HoloStyle.GrabStripWidthMm(AppMenu.WidthMm) * .001f, stripDepth, .012f);
+            strip.center = new Vector3(-cardW * .5f, cardH + overhang - stripDepth * .5f, -.006f);
+            // Ray grab only on the top strip: elsewhere a ray reaches the card's buttons first.
+            foreach (var colliderSurface in root.GetComponentsInChildren<ColliderSurface>(true)) colliderSurface.InjectCollider(strip);
+            parts.Add(strip.gameObject);
+
+            var mark = Card((RectTransform)canvasObject.transform, "Grab mark", HoloStyle.Alpha(HoloStyle.Cyan, HoloStyle.GrabMarkAlpha), Color.clear, 0f, 3f);
+            var markRect = mark.rectTransform;
+            markRect.anchorMin = markRect.anchorMax = markRect.pivot = new Vector2(.5f, 1f);
+            markRect.anchoredPosition = new Vector2(0f, -3f);
+            markRect.sizeDelta = new Vector2(HoloStyle.GrabMarkWidthMm(HoloStyle.GrabStripWidthMm(AppMenu.WidthMm)), HoloStyle.GrabMarkHeightMm);
+            mark.raycastTarget = false; // the strip collider takes the ray; the mark only shows where it is
+
+            menu.ConfigureGrab(root.GetComponent<Grabbable>(), bodyCollider, strip, parts.ToArray(), mark);
+            foreach (var part in parts) part.SetActive(false); // saved closed
+            canvasObject.SetActive(false);
             return menu;
         }
 
@@ -805,6 +839,7 @@ namespace SpatialTrading.Editor
             if (new SerializedObject(workspace).FindProperty("_menu").objectReferenceValue != menu)
                 throw new BuildFailedException("The workspace is not bound to the app menu.");
             if (menu.IsOpen) throw new BuildFailedException("The app menu must be saved closed.");
+            ValidateMenuGrab(menu);
             var canvas = menu.Canvas.GetComponent<Canvas>();
             if (canvas == null || canvas.renderMode != RenderMode.WorldSpace || canvas.worldCamera == null || canvas.GetComponent<GraphicRaycaster>() == null ||
                 canvas.GetComponentsInChildren<PointableCanvas>(true).Length != 2 ||
@@ -830,7 +865,8 @@ namespace SpatialTrading.Editor
             if (gearLabel.text != palmGearLabel.text) throw new BuildFailedException("The palm dock's menu label must match the fixed dock's.");
             var live = new LinkSnapshot(false, true, null, null, false, 15d);
             var copy = string.Concat(texts.Select(t => t.text)) + MenuStatus.PreviewText + MenuStatus.GatewayDown + MenuStatus.GatewayConnecting +
-                MenuStatus.GatewayUp + MenuStatus.KiwoomUnknown + MenuStatus.KiwoomDown + MenuStatus.Kiwoom(live).text + "0123456789";
+                MenuStatus.GatewayUp + MenuStatus.KiwoomUnknown + MenuStatus.KiwoomDown + MenuStatus.Kiwoom(live).text + "0123456789" +
+                AppMenu.QuitHintText + AppMenu.SystemHintText;
             var missing = MissingGlyphs(font, copy);
             if (missing.Length > 0)
                 throw new BuildFailedException("The project font has no glyph for " +
@@ -861,9 +897,26 @@ namespace SpatialTrading.Editor
                     foreach (var text in card.GetComponentsInChildren<TMP_Text>(false))
                     {
                         text.ForceMeshUpdate();
+                        if (text.textWrappingMode != TextWrappingModes.NoWrap) continue; // the hints wrap: their height is checked below
                         if (text.preferredWidth > text.rectTransform.rect.width + 1e-3f)
                             throw new BuildFailedException("App menu text \"" + text.text + "\" is " + text.preferredWidth.ToString("0.#") +
                                 " mm wide, over its " + text.rectTransform.rect.width.ToString("0.#") + " mm row.");
+                    }
+                    foreach (var hintCopy in new[] { AppMenu.QuitHintText, AppMenu.SystemHintText })
+                    {
+                        var hints = card.GetComponentsInChildren<TMP_Text>(false).Where(t => t.text == hintCopy).ToArray();
+                        if (hints.Length != 1 || hints[0].GetComponentInParent<Button>() != null)
+                            throw new BuildFailedException("The open app menu must show the hint \"" + hintCopy + "\" once, outside any button.");
+                        var hint = hints[0];
+                        hint.ForceMeshUpdate();
+                        var box = hint.rectTransform.rect;
+                        if (hint.fontSize < 14f - 1e-3f)
+                            throw new BuildFailedException("App menu hint \"" + hintCopy + "\" is " + hint.fontSize.ToString("0.#") + " mm, under 14 mm.");
+                        if (hint.isTextTruncated || hint.textInfo.characterCount != hintCopy.Length)
+                            throw new BuildFailedException("App menu hint \"" + hintCopy + "\" is truncated (" + hint.textInfo.characterCount + " of " + hintCopy.Length + " characters, truncated=" + hint.isTextTruncated + ", overflow=" + hint.overflowMode + ", " + hint.textInfo.lineCount + " lines, font " + hint.fontSize + ", box " + box.width + " x " + box.height + ", preferred height " + hint.preferredHeight + ").");
+                        if (hint.textBounds.size.y > box.height + 1e-3f || hint.preferredHeight > box.height + 1e-3f)
+                            throw new BuildFailedException("App menu hint \"" + hintCopy + "\" is " + hint.preferredHeight.ToString("0.#") + " mm tall (" +
+                                hint.textInfo.lineCount + " lines), over its " + box.height.ToString("0.#") + " mm box.");
                     }
                     var buttons = card.GetComponentsInChildren<Button>(false);
                     if (buttons.Length != 3 || !buttons.Contains(open.RecenterButton) || !buttons.Contains(open.ResetButton) || !buttons.Contains(open.QuitButton))
@@ -882,6 +935,22 @@ namespace SpatialTrading.Editor
                             if (!card.rect.Contains(local)) throw new BuildFailedException("App menu button " + b.name + " reaches outside the card.");
                         }
                     }
+                    // The ray-grab strip: centred at the card's top, GrabStripWidthMm wide, GrabStripDepthMm deep inside the card
+                    // (its overhang above the top edge holds no card content). No button may reach into it.
+                    var stripW = HoloStyle.GrabStripWidthMm(AppMenu.WidthMm);
+                    foreach (var b in buttons)
+                    {
+                        ((RectTransform)b.transform).GetWorldCorners(corners);
+                        float left = float.MaxValue, right = float.MinValue, top = float.MinValue;
+                        foreach (var c in corners)
+                        {
+                            var local = card.InverseTransformPoint(c); // card mm, origin at the bottom-right pivot
+                            left = Mathf.Min(left, local.x); right = Mathf.Max(right, local.x); top = Mathf.Max(top, local.y);
+                        }
+                        if (left < -(AppMenu.WidthMm - stripW) * .5f - 1e-3f && right > -(AppMenu.WidthMm + stripW) * .5f + 1e-3f &&
+                            top > AppMenu.HeightMm - HoloStyle.GrabStripDepthMm + 1e-3f)
+                            throw new BuildFailedException("A menu button sits under the ray-grab strip.");
+                    }
                     card.GetWorldCorners(corners);
                     if (corners[0].x < dockCorners[2].x && corners[2].x > dockCorners[0].x &&
                         corners[0].y < dockCorners[2].y && corners[2].y > dockCorners[0].y)
@@ -889,6 +958,43 @@ namespace SpatialTrading.Editor
                 }
             }
             finally { EditorSceneManager.ClosePreviewScene(scratch); }
+        }
+
+        /// <summary>The menu root grabs like a panel: a Grabbable with a GrabFreeTransformer on a kinematic Rigidbody, the ray-grab
+        /// surfaces use the top-strip collider only (centred at the card's top, as wide as <see cref="HoloStyle.GrabStripWidthMm"/>),
+        /// and every grab part is saved inactive with the card closed.</summary>
+        private static void ValidateMenuGrab(AppMenu menu)
+        {
+            var root = menu.gameObject;
+            var body = root.GetComponent<Rigidbody>();
+            if (root.GetComponent<Grabbable>() == null || root.GetComponent<GrabFreeTransformer>() == null || body == null || !body.isKinematic)
+                throw new BuildFailedException("The app menu root needs a Grabbable, a GrabFreeTransformer and a kinematic Rigidbody.");
+            var so = new SerializedObject(menu);
+            var strip = so.FindProperty("_grabStrip").objectReferenceValue as BoxCollider;
+            if (so.FindProperty("_grabbable").objectReferenceValue != root.GetComponent<Grabbable>() || strip == null ||
+                so.FindProperty("_grabBody").objectReferenceValue == null || so.FindProperty("_grabMark").objectReferenceValue == null)
+                throw new BuildFailedException("The app menu's grab parts are not bound.");
+            var surfaces = root.GetComponentsInChildren<ColliderSurface>(true);
+            if (surfaces.Length == 0) throw new BuildFailedException("The app menu has no ray-grab surface.");
+            foreach (var surface in surfaces)
+                if (new SerializedObject(surface).FindProperty("_collider").objectReferenceValue != strip)
+                    throw new BuildFailedException("The app menu's ray-grab surfaces must use the top strip collider only.");
+            var overhang = HoloStyle.GrabStripOverhangFor(AppMenu.Scale) * .001f;
+            var depth = HoloStyle.GrabStripDepthMm * .001f + overhang;
+            var top = AppMenu.HeightMm * .001f;
+            if (Mathf.Abs(strip.size.x - HoloStyle.GrabStripWidthMm(AppMenu.WidthMm) * .001f) > 1e-5f || Mathf.Abs(strip.size.y - depth) > 1e-5f ||
+                Mathf.Abs(strip.center.x + AppMenu.WidthMm * .0005f) > 1e-5f || Mathf.Abs(strip.center.y - (top + overhang - depth * .5f)) > 1e-5f)
+                throw new BuildFailedException("The app menu's ray-grab strip is not centred at the card's top at the HoloStyle width.");
+            var parts = so.FindProperty("_grabParts");
+            if (parts.arraySize == 0) throw new BuildFailedException("The app menu has no grab parts.");
+            var listed = false;
+            for (var i = 0; i < parts.arraySize; i++)
+            {
+                var part = parts.GetArrayElementAtIndex(i).objectReferenceValue as GameObject;
+                if (part == null || part.activeSelf) throw new BuildFailedException("The app menu's grab parts must be saved inactive.");
+                if (part == strip.gameObject) listed = true;
+            }
+            if (!listed) throw new BuildFailedException("The ray-grab strip is not one of the menu's grab parts.");
         }
 
         /// <summary>

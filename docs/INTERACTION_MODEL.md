@@ -37,7 +37,7 @@ Quest 3 eye tracking is not an input capability. “Selected visual context” m
 | Dismiss | Press the × at the right end of the panel's top bar, or flick the panel (about 1.2 m/s over 0.15 m); both take the same path: it flies off and fades with a short whoosh | Click the × (the mouse hit-tests it), or a fast mouse drag |
 | Restore | Press the panel's icon in the always-visible dock (a thin bar on the near hand plane, just left of the 주문창, so it can be poked; it grows to the left and 기본 배치로 and 메뉴 stay put; the same dock shows above the left palm) | Click the icon (dock buttons have colliders) |
 | Reset | 기본 배치로 near the end of the dock (also in the menu) | `R`, or click it in the dock |
-| Menu | The 메뉴 button at the dock's right end, the left controller's ≡ button, or (hand tracking) a left-hand palm pinch, which arrives as the same ≡ (`OVRInput.Button.Start`), opens a card above the fixed dock's 메뉴 button (the palm dock's 메뉴 opens the same card there; press again to close): the gateway and 키움 status lines, 정면으로 (recenter the spread ahead of you), 기본 배치로, and 앱 종료 (quits at once, no confirmation). Each action closes the menu. It cannot be grabbed, resized or thrown away | `M`, or click 메뉴 and the menu's buttons (they have colliders) |
+| Menu | The 메뉴 button at the dock's right end, the left controller's ≡ button, or (hand tracking) a left-hand palm pinch, which arrives as the same ≡ (`OVRInput.Button.Start`), opens a card above the fixed dock's 메뉴 button (the palm dock's 메뉴 opens the same card there; press again to close): the gateway and 키움 status lines, 정면으로 (recenter the spread ahead of you), 기본 배치로, and 앱 종료 (quits at once, no confirmation). Each action closes the menu. Grab it like a panel (by hand anywhere, by ray on its top strip) to move it; it stays there, facing you, and reopens there; 기본 배치로 puts it back above 메뉴. It has no × and cannot be flicked away. It shows how to reach Quest's own menu: the Meta button, or a right-hand palm pinch | `M`, or click 메뉴 and the menu's buttons (they have colliders) |
 | System menu | The Meta button, or with hand tracking a right-hand palm pinch, opens the Quest system menu (a left-hand palm pinch opens the app menu instead): while it has focus the spread, the dock and the menu dim and ignore input (a grab in progress ends as a release would) until you return; layout and the menu stay as they were | None (Quest only) |
 | Select instrument | Poke or ray on a 관심종목 row; the big chart, 호가 and 주문 follow | `1`-`4` select 키움증권, 삼성전자, SK하이닉스, 코스피; click a row |
 | Tap headline | Poke or ray on a 뉴스 row: the 기사 panel opens beside 뉴스 (same plane and angle; an open one keeps its place) and shows the article, a page at a time (◀ p/n ▶), or the filing's type line. 원문 열기 leaves the app for the browser at the original article. The 기사 panel has no dock or tray icon; ×, a flick or 기본 배치로 closes it | Click a row |
@@ -46,7 +46,7 @@ Every control has a target of at least 55 canvas mm on the eye plane, the dock a
 
 Editor keys: `R` reset layout, `M` open or close the menu, `1`-`4` select 관심종목 rows, `T` (and the controller Y button) pins the palm dock ahead of the head.
 
-The mouse backup can press the dock's buttons, the menu's buttons and select 관심종목 rows (they have colliders), but it still cannot press the other canvas buttons: 1D / 4H, the 유형 order type buttons, 매수 준비 and 확인. In an editor without the simulator those need the simulator's controller ray or a headset.
+The mouse backup can press the dock's buttons, the menu's buttons (and dragging the menu card's background moves it) and select 관심종목 rows (they have colliders), but it still cannot press the other canvas buttons: 1D / 4H, the 유형 order type buttons, 매수 준비 and 확인. In an editor without the simulator those need the simulator's controller ray or a headset.
 
 ### Manual headset checks (not provable from the editor)
 
@@ -65,6 +65,7 @@ Also on the headset:
 - The dock sits beside the 주문창 within finger reach. The dock stays visible; pressing an icon restores that panel; 기본 배치로 resets the layout.
 - Left palm up shows the palm dock; its buttons, including 메뉴, work. Press each palm-dock button slowly; the dock neither moves nor hides mid-press.
 - The dock's 메뉴 button, the left controller's ≡ and a left-hand palm pinch open and close the menu above that button; its status lines match the link; 정면으로, 기본 배치로 and 앱 종료 work and close it.
+- Move the menu card, close and reopen it; it comes back where you left it. Pressing its buttons with the ray never grabs it.
 - Open the Quest system menu (Meta button, or a right-hand palm pinch): the spread dims and nothing can be grabbed or pressed; back in the app, brightness and input return. Focusing another window or overlay while the headset session keeps input focus does not dim the spread.
 - Poke and ray work on 1D / 4H, the 유형 buttons, 매수 준비, 확인 and 관심종목 row selection; the tick sounds on each press.
 - During market hours: LIVE labels and book depth.

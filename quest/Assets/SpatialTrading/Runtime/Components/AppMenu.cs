@@ -185,13 +185,14 @@ namespace SpatialTrading.Components
             _kiwoom = Line("Kiwoom", font, 44f + RowH + 1f);
 
             var half = (WidthMm - 2 * Pad - Gap) * .5f;
-            const float row1 = 111f, row2 = row1 + ButtonHeightMm + 8f, hintY = row2 + ButtonHeightMm + 8f;
+            const float row1 = 111f, row2 = row1 + ButtonHeightMm + 8f, hintY = row2 + ButtonHeightMm + 4f;
             _recenter = ActionButton("정면으로", font, Pad, row1, half);
             _reset = ActionButton("기본 배치로", font, Pad + half + Gap, row1, half);
             // Bottom-left, away from the 메뉴 button under the card's bottom-right corner.
             _quit = ActionButton("앱 종료", font, Pad, row2, half);
             Hint("Quit hint", font, QuitHintText, Pad + half + Gap, row2, half, ButtonHeightMm);
-            Hint("System hint", font, SystemHintText, Pad, hintY, WidthMm - 2 * Pad, HeightMm - hintY - 10f);
+            // Two lines at the 16 mm minimum text need 46.4 mm (Noto Sans KR line box 1.448 em); the box is 47.
+            Hint("System hint", font, SystemHintText, Pad, hintY, WidthMm - 2 * Pad, HeightMm - hintY - 8f);
 
             // The card swallows mouse presses that miss a button, so they never reach a panel behind it.
             var cardHit = new GameObject("Background collider").AddComponent<BoxCollider>();
