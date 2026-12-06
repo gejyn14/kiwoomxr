@@ -468,6 +468,9 @@ namespace SpatialTrading.Editor
             parts.AddRange(QuickActionsAPI.AddGrabInteraction(root));
             parts.AddRange(QuickActionsAPI.AddRayGrabInteraction(root));
             ConfigureGrab(root, body);
+            // The ray wizard's optional "Raycast Collider" finds only a collider on the root itself and otherwise adds a big trigger
+            // sphere there; the ray surfaces use the strip alone and the hand grab the body child, so drop any such root collider.
+            foreach (var stray in root.GetComponents<Collider>()) Object.DestroyImmediate(stray);
             var strip = new GameObject("Grab bar").AddComponent<BoxCollider>();
             strip.transform.SetParent(root.transform, false);
             var overhang = HoloStyle.GrabStripOverhangFor(AppMenu.Scale) * .001f;
@@ -910,8 +913,8 @@ namespace SpatialTrading.Editor
                         var hint = hints[0];
                         hint.ForceMeshUpdate();
                         var box = hint.rectTransform.rect;
-                        if (hint.fontSize < 14f - 1e-3f)
-                            throw new BuildFailedException("App menu hint \"" + hintCopy + "\" is " + hint.fontSize.ToString("0.#") + " mm, under 14 mm.");
+                        if (hint.fontSize < HoloStyle.MinText - 1e-3f)
+                            throw new BuildFailedException("App menu hint \"" + hintCopy + "\" is " + hint.fontSize.ToString("0.#") + " mm, under the " + HoloStyle.MinText.ToString("0.#") + " mm text minimum.");
                         if (hint.isTextTruncated || hint.textInfo.characterCount != hintCopy.Length)
                             throw new BuildFailedException("App menu hint \"" + hintCopy + "\" is truncated (" + hint.textInfo.characterCount + " of " + hintCopy.Length + " characters, truncated=" + hint.isTextTruncated + ", overflow=" + hint.overflowMode + ", " + hint.textInfo.lineCount + " lines, font " + hint.fontSize + ", box " + box.width + " x " + box.height + ", preferred height " + hint.preferredHeight + ").");
                         if (hint.textBounds.size.y > box.height + 1e-3f || hint.preferredHeight > box.height + 1e-3f)
@@ -969,6 +972,12 @@ namespace SpatialTrading.Editor
             var body = root.GetComponent<Rigidbody>();
             if (root.GetComponent<Grabbable>() == null || root.GetComponent<GrabFreeTransformer>() == null || body == null || !body.isKinematic)
                 throw new BuildFailedException("The app menu root needs a Grabbable, a GrabFreeTransformer and a kinematic Rigidbody.");
+            if (root.GetComponent<Collider>() != null)
+                throw new BuildFailedException("The app menu root must have no Collider of its own (a stray SDK-generated one catches mouse and hand grabs while the card is closed).");
+            foreach (var collider in root.GetComponentsInChildren<Collider>(false))
+                if (collider.enabled)
+                    throw new BuildFailedException("The saved (closed) app menu has an active collider: " + collider.name + " (" + collider.GetType().Name +
+                        "). Every collider must sit under the card canvas or inside a grab part, both inactive while closed.");
             var so = new SerializedObject(menu);
             var strip = so.FindProperty("_grabStrip").objectReferenceValue as BoxCollider;
             if (so.FindProperty("_grabbable").objectReferenceValue != root.GetComponent<Grabbable>() || strip == null ||
