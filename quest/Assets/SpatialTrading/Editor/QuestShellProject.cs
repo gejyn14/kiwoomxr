@@ -357,7 +357,7 @@ namespace SpatialTrading.Editor
         }
 
         /// <summary>Where a panel's spin handle goes: above, centred; below, centred, when that square hits a neighbour;
-        /// below and right when both do (Balance: Chart above, the full dock below-left).</summary>
+        /// below and right when both do.</summary>
         private static void SpinSide(PanelId id, PanelRect rect, out bool below, out bool right)
         {
             below = SpinSquareHitsOthers(id, rect, false, false);
@@ -365,9 +365,7 @@ namespace SpatialTrading.Editor
         }
 
         /// <summary>Whether the 55 mm spin grab square of a default eye-plane panel, at the given side, overlaps another
-        /// default eye-plane panel or the dock at its widest while this panel is shown (every other docked panel dismissed;
-        /// a shown panel never has its own dock button, so the all-dismissed dock never sits beside its spin handle).
-        /// Workspace metres. Default-dismissed panels (the article) never sit at their default rect, so they neither test
+        /// default eye-plane panel. Workspace metres. The dock is on the hand plane, so it is not a neighbour. Default-dismissed panels (the article) never sit at their default rect, so they neither test
         /// nor count as neighbours.</summary>
         private static bool SpinSquareHitsOthers(PanelId id, PanelRect rect, bool below, bool right)
         {
@@ -386,11 +384,7 @@ namespace SpatialTrading.Editor
                 if (otherId == id || o.Plane != SpatialTrading.Domain.Plane.Eye || layout.IsDismissed(otherId)) continue;
                 if (x0 < (o.X + o.Width) * cell && x1 > o.X * cell && y0 < (o.Y + o.Height) * cell && y1 > o.Y * cell) return true;
             }
-            var top = SpreadDock.LocalTopRight;
-            var dockRight = top.x;
-            var dockLeft = top.x - SpreadLayout.DockWidthMm(DockedCount - (SpreadLayout.Docked(id) ? 1 : 0)) * .001f;
-            var dockBottom = top.y - SpreadDock.HeightMm * .001f;
-            return x0 < dockRight && x1 > dockLeft && y0 < top.y && y1 > dockBottom;
+            return false;
         }
 
         /// <summary>Panels with a dock button and tray icon (every panel but the article).</summary>
@@ -418,11 +412,12 @@ namespace SpatialTrading.Editor
             grabbable.InjectOptionalKinematicWhileSelected(true);
         }
 
-        /// <summary>The always-visible restore dock under the left end of the eye row, with poke and ray canvas interactions.</summary>
+        /// <summary>The always-visible restore dock on the near hand plane beside the 주문창, pinned at its right end, with poke and ray canvas interactions.</summary>
         private static SpreadDock BuildDock(SpreadWorkspace workspace, Camera eye)
         {
             var root = new GameObject("Spread Dock");
             root.transform.SetPositionAndRotation(AuthoringHead + SpreadDock.LocalTopRight, Quaternion.identity);
+            root.transform.localScale = Vector3.one * SpreadDock.Scale;
             var canvasObject = new GameObject("Dock surface", typeof(RectTransform), typeof(Canvas), typeof(GraphicRaycaster));
             canvasObject.transform.SetParent(root.transform, false);
             var surface = (RectTransform)canvasObject.transform;
@@ -450,6 +445,7 @@ namespace SpatialTrading.Editor
             QuickActionsAPI.AddPokeCanvasInteraction(canvasObject);
             QuickActionsAPI.AddRayCanvasInteraction(canvasObject);
             canvasObject.SetActive(false);
+            root.transform.localScale = Vector3.one * AppMenu.Scale; // before MenuCorner: the corners are world positions
             root.transform.SetPositionAndRotation(MenuCorner(dock), Quaternion.identity);
             return menu;
         }
@@ -713,8 +709,8 @@ namespace SpatialTrading.Editor
         }
 
         /// <summary>The dock exists, the palm gesture is off, its entries are the panel buttons, 기본 배치로 and the menu
-        /// button (last), every dock button is at least 55 mm, and the dock (at its widest, every docked panel dismissed)
-        /// clears every shown eye-plane panel's default rect.</summary>
+        /// button (last), every dock button is at least 55 canvas mm, and the dock (at its widest, every docked panel dismissed,
+        /// at the 0.7x hand-plane scale) clears every shown default hand-plane panel's rect.</summary>
         private static void ValidateDock()
         {
             var docks = Object.FindObjectsByType<SpreadDock>(FindObjectsInactive.Include, FindObjectsSortMode.None);
@@ -743,21 +739,22 @@ namespace SpatialTrading.Editor
             if (canvas == null || canvas.renderMode != RenderMode.WorldSpace || canvas.worldCamera == null ||
                 canvas.GetComponentsInChildren<PokeInteractable>(true).Length == 0 || canvas.GetComponentsInChildren<RayInteractable>(true).Length == 0)
                 throw new BuildFailedException("Dock canvas is missing world-space or poke/ray bindings.");
-            var topLeft = dock.transform.position - AuthoringHead;
-            if ((topLeft - SpreadDock.LocalTopRight).sqrMagnitude > 1e-8f || !Flat(dock.transform.rotation))
-                throw new BuildFailedException("Dock is not at its flat default position under the eye row.");
-            var right = topLeft.x;
-            var left = right - SpreadLayout.DockWidthMm(dockedCount) * .001f;
-            var top = topLeft.y;
-            var bottom = top - SpreadDock.HeightMm * .001f;
+            var topRight = dock.transform.position - AuthoringHead;
+            if ((topRight - SpreadDock.LocalTopRight).sqrMagnitude > 1e-8f || !Flat(dock.transform.rotation) ||
+                (dock.transform.localScale - Vector3.one * SpreadDock.Scale).sqrMagnitude > 1e-8f)
+                throw new BuildFailedException("Dock is not at its flat default position and 0.7x scale on the hand plane beside the 주문창.");
+            var right = topRight.x;
+            var left = right - SpreadLayout.DockWidthMm(dockedCount) * SpreadDock.Scale * .001f;
+            var top = topRight.y;
+            var bottom = top - SpreadDock.HeightMm * SpreadDock.Scale * .001f;
             var defaults = SpreadLayout.TraderDefault();
             foreach (PanelId id in Enum.GetValues(typeof(PanelId)))
             {
                 var r = defaults[id];
-                if (r.Plane != SpatialTrading.Domain.Plane.Eye || defaults.IsDismissed(id)) continue; // the article floats beside news
-                var cell = SpreadLayout.CellMetersFor(r.Plane);
+                if (r.Plane != SpatialTrading.Domain.Plane.Hand || defaults.IsDismissed(id)) continue;
+                var cell = SpreadLayout.HandCellMeters;
                 var overlapX = left < (r.X + r.Width) * cell && right > r.X * cell;
-                var overlapY = bottom < (r.Y + r.Height) * cell && top > r.Y * cell;
+                var overlapY = bottom < (r.Y + r.Height) * cell + SpreadWorkspace.HandHeight && top > r.Y * cell + SpreadWorkspace.HandHeight;
                 if (overlapX && overlapY) throw new BuildFailedException("Dock overlaps the default " + id + " panel.");
             }
         }
@@ -786,8 +783,9 @@ namespace SpatialTrading.Editor
                 canvas.GetComponentsInChildren<PokeInteractable>(true).Length == 0 || canvas.GetComponentsInChildren<RayInteractable>(true).Length == 0)
                 throw new BuildFailedException("App menu canvas is missing world-space or poke/ray bindings.");
             var dock = Object.FindFirstObjectByType<SpreadDock>();
-            if (!Flat(menu.transform.rotation) || (menu.transform.position - MenuCorner(dock)).sqrMagnitude > 1e-8f)
-                throw new BuildFailedException("The app menu is not flat and seated above the dock's menu button.");
+            if (!Flat(menu.transform.rotation) || (menu.transform.position - MenuCorner(dock)).sqrMagnitude > 1e-8f ||
+                (menu.transform.localScale - Vector3.one * AppMenu.Scale).sqrMagnitude > 1e-8f)
+                throw new BuildFailedException("The app menu is not flat, 0.7x scaled and seated above the dock's menu button.");
 
             var font = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(Generated + "/NotoSansKR.asset");
             if (font == null) throw new BuildFailedException("Project font missing: " + Generated + "/NotoSansKR.asset");
