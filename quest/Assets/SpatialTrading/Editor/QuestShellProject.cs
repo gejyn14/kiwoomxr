@@ -794,14 +794,15 @@ namespace SpatialTrading.Editor
             var texts = menu.GetComponentsInChildren<TMP_Text>(true).Append(gearLabel).ToArray();
             foreach (var text in texts)
                 if (text == null || text.font != font) throw new BuildFailedException("App menu text " + (text != null ? text.name : "(none)") + " must use the project font.");
-            if (gearLabel.text != "메뉴" && !(gearLabel.text == "\u2699" && font.HasCharacter('\u2699', false, true)))
+            if (gearLabel.text != "메뉴" && !(gearLabel.text == "\u2699" && MissingGlyphs(font, "\u2699").Length == 0))
                 throw new BuildFailedException("The dock's menu button must read 메뉴, or ⚙ only when the project font has U+2699; found \"" + gearLabel.text + "\".");
             var live = new LinkSnapshot(false, true, null, null, false, 15d);
             var copy = string.Concat(texts.Select(t => t.text)) + MenuStatus.PreviewText + MenuStatus.GatewayDown + MenuStatus.GatewayConnecting +
                 MenuStatus.GatewayUp + MenuStatus.KiwoomUnknown + MenuStatus.KiwoomDown + MenuStatus.Kiwoom(live).text + "0123456789";
-            if (!font.HasCharacters(copy, out uint[] missing, false, true))
+            var missing = MissingGlyphs(font, copy);
+            if (missing.Length > 0)
                 throw new BuildFailedException("The project font has no glyph for " +
-                    string.Join(" ", (missing ?? new uint[0]).Select(c => "U+" + c.ToString("X4"))) + " in the app menu's copy.");
+                    string.Join(" ", missing.Select(c => "U+" + c.ToString("X4"))) + " in the app menu's copy.");
 
             var samples = new[]
             {
@@ -856,6 +857,28 @@ namespace SpatialTrading.Editor
                 }
             }
             finally { EditorSceneManager.ClosePreviewScene(scratch); }
+        }
+
+        /// <summary>
+        /// Code points in <paramref name="text"/> the font cannot draw. The project font is dynamic and saved with an empty
+        /// atlas (glyphs are added at runtime from its source font file), so its source file is what is asked, read through
+        /// the font engine without adding anything to the asset.
+        /// </summary>
+        private static uint[] MissingGlyphs(TMP_FontAsset font, string text)
+        {
+            if (font.sourceFontFile == null) throw new BuildFailedException("Project font " + font.name + " has no source font file.");
+            FontEngine.InitializeFontEngine();
+            if (FontEngine.LoadFontFace(font.sourceFontFile) != FontEngineError.Success)
+                throw new BuildFailedException("Could not load the source font file of " + font.name + ".");
+            var missing = new System.Collections.Generic.List<uint>();
+            for (var i = 0; i < text.Length; i++)
+            {
+                uint cp = text[i];
+                if (char.IsHighSurrogate(text, i) && i + 1 < text.Length && char.IsLowSurrogate(text, i + 1)) cp = (uint)char.ConvertToUtf32(text[i], text[++i]);
+                if (cp < 0x20 || missing.Contains(cp)) continue; // line breaks are layout, not glyphs
+                if (!FontEngine.TryGetGlyphIndex(cp, out var glyph) || glyph == 0) missing.Add(cp);
+            }
+            return missing.ToArray();
         }
 
         /// <summary>The focus guard is on the workspace, and the workspace holds every poke, ray and grab interactor object
