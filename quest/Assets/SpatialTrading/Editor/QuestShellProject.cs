@@ -233,7 +233,7 @@ namespace SpatialTrading.Editor
                 throw new BuildFailedException("Could not save Trader Spread scene.");
             EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
             AssetDatabase.SaveAssets();
-            Debug.Log("[M1] Trader Spread scene generated: " + panels.Length + " grabbable panels (watchlist, chart, order book, news, balance on the eye plane; order on the hand plane; the article saved hidden, opened beside news), the dock with its ⚙ app menu (saved closed), palm tray, vendor poke/ray/grab interactors.");
+            Debug.Log("[M1] Trader Spread scene generated: " + panels.Length + " grabbable panels (watchlist, chart, order book, news, balance on the eye plane; order on the hand plane; the article saved hidden, opened beside news), the dock with its 메뉴 button and app menu (saved closed), palm tray, vendor poke/ray/grab interactors.");
         }
 
         /// <summary>
@@ -438,7 +438,7 @@ namespace SpatialTrading.Editor
         }
 
         /// <summary>The app menu card (its own world canvas with poke and ray canvas interactions), saved closed with its
-        /// bottom-right corner where <see cref="SpreadWorkspace"/> opens it: above the dock's ⚙ button, nearer the viewer.</summary>
+        /// bottom-right corner where <see cref="SpreadWorkspace"/> opens it: above the dock's 메뉴 button, nearer the viewer.</summary>
         private static AppMenu BuildMenu(SpreadDock dock, Camera eye)
         {
             var root = new GameObject("App Menu");
@@ -454,7 +454,7 @@ namespace SpatialTrading.Editor
         }
 
         /// <summary>Where the open menu's bottom-right corner goes (as SpreadWorkspace.PlaceMenu, authoring origin, no yaw):
-        /// <see cref="AppMenu.LiftMm"/> above the ⚙ button's top-right corner and <see cref="AppMenu.NearerMm"/> nearer.</summary>
+        /// <see cref="AppMenu.LiftMm"/> above the 메뉴 button's top-right corner and <see cref="AppMenu.NearerMm"/> nearer.</summary>
         private static Vector3 MenuCorner(SpreadDock dock)
         {
             var corners = new Vector3[4];
@@ -763,11 +763,12 @@ namespace SpatialTrading.Editor
 
         /// <summary>
         /// The app menu: one card, bound to the workspace, saved closed, flat, with a world-space canvas carrying poke and
-        /// ray canvas bindings, seated where the workspace opens it (just above the dock's ⚙ button, nearer the viewer). Its
-        /// texts (and the ⚙ label) use the project font, which has every glyph of the menu's copy. A copy is opened in a
+        /// ray canvas bindings, seated where the workspace opens it (just above the dock's 메뉴 button, nearer the viewer). Its
+        /// texts (and the 메뉴 button's label) use the project font, which has every glyph of the menu's copy; that label is
+        /// 메뉴, or ⚙ only when the project font has U+2699. A copy is opened in a
         /// scratch preview scene (the saved scene is never touched) with each kind of link line: every line fits its row,
         /// every button is at least 55 mm with press feedback and inside the card, and the open card clears the dock. The
-        /// card follows the ⚙ button sideways as the dock grows, so clearing it here clears it at every dock width.
+        /// card follows the 메뉴 button sideways as the dock grows, so clearing it here clears it at every dock width.
         /// </summary>
         private static void ValidateMenu()
         {
@@ -793,6 +794,8 @@ namespace SpatialTrading.Editor
             var texts = menu.GetComponentsInChildren<TMP_Text>(true).Append(gearLabel).ToArray();
             foreach (var text in texts)
                 if (text == null || text.font != font) throw new BuildFailedException("App menu text " + (text != null ? text.name : "(none)") + " must use the project font.");
+            if (gearLabel.text != "메뉴" && !(gearLabel.text == "\u2699" && font.HasCharacter('\u2699', false, true)))
+                throw new BuildFailedException("The dock's menu button must read 메뉴, or ⚙ only when the project font has U+2699; found \"" + gearLabel.text + "\".");
             var live = new LinkSnapshot(false, true, null, null, false, 15d);
             var copy = string.Concat(texts.Select(t => t.text)) + MenuStatus.PreviewText + MenuStatus.GatewayDown + MenuStatus.GatewayConnecting +
                 MenuStatus.GatewayUp + MenuStatus.KiwoomUnknown + MenuStatus.KiwoomDown + MenuStatus.Kiwoom(live).text + "0123456789";
