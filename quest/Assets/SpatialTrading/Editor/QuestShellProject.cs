@@ -415,8 +415,18 @@ namespace SpatialTrading.Editor
         /// <summary>The always-visible restore dock on the near hand plane beside the 주문창, pinned at its right end, with poke and ray canvas interactions.</summary>
         private static SpreadDock BuildDock(SpreadWorkspace workspace, Camera eye)
         {
-            var root = new GameObject("Spread Dock");
-            root.transform.SetPositionAndRotation(AuthoringHead + SpreadDock.LocalTopRight, Quaternion.identity);
+            var dock = BuildDockCanvas("Spread Dock", null, workspace, eye);
+            dock.transform.SetPositionAndRotation(AuthoringHead + SpreadDock.LocalTopRight, Quaternion.identity);
+            return dock;
+        }
+
+        /// <summary>One dock: a root at <see cref="SpreadDock.Scale"/> under <paramref name="parent"/> (or in the scene), its
+        /// world-space canvas with the background card, the <see cref="SpreadDock"/> bound to the workspace, and poke and ray
+        /// canvas interactions. The fixed dock and the palm dock are both built here so they cannot drift.</summary>
+        private static SpreadDock BuildDockCanvas(string name, Transform parent, SpreadWorkspace workspace, Camera eye)
+        {
+            var root = new GameObject(name);
+            if (parent != null) root.transform.SetParent(parent, false);
             root.transform.localScale = Vector3.one * SpreadDock.Scale;
             var canvasObject = new GameObject("Dock surface", typeof(RectTransform), typeof(Canvas), typeof(GraphicRaycaster));
             canvasObject.transform.SetParent(root.transform, false);
@@ -473,27 +483,16 @@ namespace SpatialTrading.Editor
                 .Concat(rig.GetComponentsInChildren<DistanceGrabInteractor>(true).Select(i => i.gameObject))
                 .Concat(rig.GetComponentsInChildren<Oculus.Interaction.HandGrab.DistanceHandGrabInteractor>(true).Select(i => i.gameObject));
 
-        /// <summary>The palm dock: a second dock built as <see cref="BuildDock"/> does, under the tray root.
-        /// Compile-only stopgap; the palm dock task refactors and validates it.</summary>
+        /// <summary>The palm tray: an inactive root that follows the left palm, hosting a second dock (built as the fixed dock is)
+        /// centred on the root, as <see cref="PalmTray.Refresh"/> keeps it. No grab icons and no reset button.</summary>
         private static void BuildTray(PalmTray tray, SpreadWorkspace workspace, Camera eye)
         {
             var root = new GameObject("Palm Tray");
             root.transform.SetPositionAndRotation(AuthoringHead + PalmTray.PinnedOffset, Quaternion.identity);
-            var dockRoot = new GameObject("Palm Dock");
-            dockRoot.transform.SetParent(root.transform, false);
-            dockRoot.transform.localScale = Vector3.one * SpreadDock.Scale;
-            var canvasObject = new GameObject("Dock surface", typeof(RectTransform), typeof(Canvas), typeof(GraphicRaycaster));
-            canvasObject.transform.SetParent(dockRoot.transform, false);
-            var surface = (RectTransform)canvasObject.transform;
-            surface.localScale = Vector3.one * 0.001f;
-            var canvas = canvasObject.GetComponent<Canvas>();
-            canvas.renderMode = RenderMode.WorldSpace;
-            canvas.worldCamera = eye;
-            Stretch(Card(surface, "Background", HoloStyle.PanelFill, HoloStyle.Alpha(HoloStyle.Cyan, .55f), HoloStyle.LineWidth, 12f));
-            var dock = dockRoot.AddComponent<SpreadDock>();
-            dock.Configure(workspace, surface, _font);
-            QuickActionsAPI.AddPokeCanvasInteraction(canvasObject);
-            QuickActionsAPI.AddRayCanvasInteraction(canvasObject);
+            var dock = BuildDockCanvas("Palm Dock", root.transform, workspace, eye);
+            dock.transform.localRotation = Quaternion.identity;
+            dock.transform.localPosition = new Vector3(dock.Canvas.sizeDelta.x * .5f * SpreadDock.Scale * .001f,
+                SpreadDock.HeightMm * .5f * SpreadDock.Scale * .001f, 0f);
             tray.Configure(workspace, root.transform, dock);
             root.SetActive(false);
         }
@@ -671,37 +670,33 @@ namespace SpatialTrading.Editor
             Debug.Log("[M1] Static scene/build validation passed. This does not validate headset behavior.");
         }
 
-        /// <summary>The dock exists, the palm gesture is off, its entries are the panel buttons, 기본 배치로 and the menu
-        /// button (last), every dock button is at least 55 canvas mm, and the dock (at its widest, every docked panel dismissed,
-        /// at the 0.7x hand-plane scale) clears every shown default hand-plane panel's rect.</summary>
+        /// <summary>The fixed dock (the workspace's bound dock) and the palm dock under the tray root are the only two docks.
+        /// Palm gesture detection is on, the tray root is saved inactive, and each dock's entries are the panel buttons, 기본 배치로
+        /// and the menu button (last), every button at least 55 canvas mm, with a world-space canvas, poke and ray bindings. The
+        /// fixed dock sits at its default spot at the 0.7x hand-plane scale and (at its widest, every docked panel dismissed)
+        /// clears every shown default hand-plane panel's rect; the palm dock is at the same scale, unrotated under the tray.</summary>
         private static void ValidateDock()
         {
+            var workspace = Object.FindFirstObjectByType<SpreadWorkspace>();
+            var tray = Object.FindFirstObjectByType<PalmTray>();
+            var dock = new SerializedObject(workspace).FindProperty("_dock").objectReferenceValue as SpreadDock;
             var docks = Object.FindObjectsByType<SpreadDock>(FindObjectsInactive.Include, FindObjectsSortMode.None);
-            if (docks.Length != 1 || docks[0].Canvas == null) throw new BuildFailedException("Expected one SpreadDock.");
-            var dock = docks[0];
-            if (Object.FindFirstObjectByType<PalmTray>().PalmGesture)
-                throw new BuildFailedException("Palm gesture detection must be off by default.");
-            var entries = dock.Entries;
+            if (docks.Length != 2 || dock == null || dock.Canvas == null || tray.Dock == null || tray.Dock == dock || tray.Dock.Canvas == null ||
+                !docks.Contains(dock) || !docks.Contains(tray.Dock))
+                throw new BuildFailedException("Expected the workspace's SpreadDock and one palm SpreadDock.");
+            if (!tray.PalmGesture) throw new BuildFailedException("Palm gesture detection must be on by default.");
+            if (tray.TrayRoot == null || tray.TrayRoot.gameObject.activeSelf) throw new BuildFailedException("The palm tray must be saved inactive.");
+            if (!tray.Dock.transform.IsChildOf(tray.TrayRoot) || dock.transform.IsChildOf(tray.TrayRoot))
+                throw new BuildFailedException("The palm dock must sit under the tray root and the fixed dock outside it.");
+            ValidateDockButtons(dock, "Dock");
+            ValidateDockButtons(tray.Dock, "Palm dock");
+            var palmEntries = tray.Dock.Entries;
+            var fixedEntries = dock.Entries;
+            if (palmEntries.Length != fixedEntries.Length || palmEntries.Where((e, i) => e.Kind != fixedEntries[i].Kind).Any())
+                throw new BuildFailedException("The palm dock must have the same entries, in the same order, as the fixed dock.");
+            if ((tray.Dock.transform.localScale - Vector3.one * SpreadDock.Scale).sqrMagnitude > 1e-8f || !Flat(tray.Dock.transform.rotation))
+                throw new BuildFailedException("The palm dock is not flat at 0.7x scale.");
             var dockedCount = DockedCount;
-            if (entries.Length != dockedCount + 2) throw new BuildFailedException("Dock needs a button per docked panel, the reset button and the menu button.");
-            for (var i = 0; i < entries.Length; i++)
-            {
-                var want = i < dockedCount ? SpreadDock.EntryKind.Panel : i == dockedCount ? SpreadDock.EntryKind.Reset : SpreadDock.EntryKind.Menu;
-                if (entries[i] == null || entries[i].Kind != want)
-                    throw new BuildFailedException("Dock entries must be the panel buttons, then 기본 배치로, then the menu button (one, last).");
-            }
-            if (dock.MenuButtonRect != entries[entries.Length - 1].Rect) throw new BuildFailedException("The dock's menu button is not its last entry.");
-            foreach (var entry in entries)
-            {
-                if (entry == null || entry.Button == null || entry.Rect == null || entry.Collider == null)
-                    throw new BuildFailedException("Dock button is unbound.");
-                if (entry.Rect.sizeDelta.x < 55f || entry.Rect.sizeDelta.y < 55f)
-                    throw new BuildFailedException("Dock button " + entry.Rect.name + " is under 55 mm.");
-            }
-            var canvas = dock.Canvas.GetComponent<Canvas>();
-            if (canvas == null || canvas.renderMode != RenderMode.WorldSpace || canvas.worldCamera == null ||
-                canvas.GetComponentsInChildren<PokeInteractable>(true).Length == 0 || canvas.GetComponentsInChildren<RayInteractable>(true).Length == 0)
-                throw new BuildFailedException("Dock canvas is missing world-space or poke/ray bindings.");
             var topRight = dock.transform.position - AuthoringHead;
             if ((topRight - SpreadDock.LocalTopRight).sqrMagnitude > 1e-8f || !Flat(dock.transform.rotation) ||
                 (dock.transform.localScale - Vector3.one * SpreadDock.Scale).sqrMagnitude > 1e-8f)
@@ -720,6 +715,32 @@ namespace SpatialTrading.Editor
                 var overlapY = bottom < (r.Y + r.Height) * cell + SpreadWorkspace.HandHeight && top > r.Y * cell + SpreadWorkspace.HandHeight;
                 if (overlapX && overlapY) throw new BuildFailedException("Dock overlaps the default " + id + " panel.");
             }
+        }
+
+        /// <summary>One dock's entries (panel buttons, then 기본 배치로, then the menu button, last), button sizes and canvas bindings.</summary>
+        private static void ValidateDockButtons(SpreadDock dock, string label)
+        {
+            var entries = dock.Entries;
+            var dockedCount = DockedCount;
+            if (entries.Length != dockedCount + 2) throw new BuildFailedException(label + " needs a button per docked panel, the reset button and the menu button.");
+            for (var i = 0; i < entries.Length; i++)
+            {
+                var want = i < dockedCount ? SpreadDock.EntryKind.Panel : i == dockedCount ? SpreadDock.EntryKind.Reset : SpreadDock.EntryKind.Menu;
+                if (entries[i] == null || entries[i].Kind != want)
+                    throw new BuildFailedException(label + " entries must be the panel buttons, then 기본 배치로, then the menu button (one, last).");
+            }
+            if (dock.MenuButtonRect != entries[entries.Length - 1].Rect) throw new BuildFailedException("The " + label + "'s menu button is not its last entry.");
+            foreach (var entry in entries)
+            {
+                if (entry == null || entry.Button == null || entry.Rect == null || entry.Collider == null)
+                    throw new BuildFailedException(label + " button is unbound.");
+                if (entry.Rect.sizeDelta.x < 55f || entry.Rect.sizeDelta.y < 55f)
+                    throw new BuildFailedException(label + " button " + entry.Rect.name + " is under 55 mm.");
+            }
+            var canvas = dock.Canvas.GetComponent<Canvas>();
+            if (canvas == null || canvas.renderMode != RenderMode.WorldSpace || canvas.worldCamera == null ||
+                canvas.GetComponentsInChildren<PokeInteractable>(true).Length == 0 || canvas.GetComponentsInChildren<RayInteractable>(true).Length == 0)
+                throw new BuildFailedException(label + " canvas is missing world-space or poke/ray bindings.");
         }
 
         /// <summary>
@@ -745,7 +766,7 @@ namespace SpatialTrading.Editor
                 canvas.GetComponentsInChildren<PointableCanvas>(true).Length != 2 ||
                 canvas.GetComponentsInChildren<PokeInteractable>(true).Length == 0 || canvas.GetComponentsInChildren<RayInteractable>(true).Length == 0)
                 throw new BuildFailedException("App menu canvas is missing world-space or poke/ray bindings.");
-            var dock = Object.FindFirstObjectByType<SpreadDock>();
+            var dock = new SerializedObject(workspace).FindProperty("_dock").objectReferenceValue as SpreadDock;
             if (!Flat(menu.transform.rotation) || (menu.transform.position - MenuCorner(dock)).sqrMagnitude > 1e-8f ||
                 (menu.transform.localScale - Vector3.one * AppMenu.Scale).sqrMagnitude > 1e-8f)
                 throw new BuildFailedException("The app menu is not flat, 0.7x scaled and seated above the dock's menu button.");
@@ -753,11 +774,14 @@ namespace SpatialTrading.Editor
             var font = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(Generated + "/NotoSansKR.asset");
             if (font == null) throw new BuildFailedException("Project font missing: " + Generated + "/NotoSansKR.asset");
             var gearLabel = dock.MenuButtonRect.GetComponentInChildren<TMP_Text>(true);
-            var texts = menu.GetComponentsInChildren<TMP_Text>(true).Append(gearLabel).ToArray();
+            var palmGearLabel = Object.FindFirstObjectByType<PalmTray>().Dock.MenuButtonRect.GetComponentInChildren<TMP_Text>(true);
+            var texts = menu.GetComponentsInChildren<TMP_Text>(true).Append(gearLabel).Append(palmGearLabel).ToArray();
             foreach (var text in texts)
                 if (text == null || text.font != font) throw new BuildFailedException("App menu text " + (text != null ? text.name : "(none)") + " must use the project font.");
-            if (gearLabel.text != "메뉴" && !(gearLabel.text == "\u2699" && MissingGlyphs(font, "\u2699").Length == 0))
-                throw new BuildFailedException("The dock's menu button must read 메뉴, or ⚙ only when the project font has U+2699; found \"" + gearLabel.text + "\".");
+            foreach (var label in new[] { gearLabel, palmGearLabel })
+                if (label.text != "메뉴" && !(label.text == "\u2699" && MissingGlyphs(font, "\u2699").Length == 0))
+                    throw new BuildFailedException("The dock's menu button (" + label.transform.root.name + ") must read 메뉴, or ⚙ only when the project font has U+2699; found \"" + label.text + "\".");
+            if (gearLabel.text != palmGearLabel.text) throw new BuildFailedException("The palm dock's menu label must match the fixed dock's.");
             var live = new LinkSnapshot(false, true, null, null, false, 15d);
             var copy = string.Concat(texts.Select(t => t.text)) + MenuStatus.PreviewText + MenuStatus.GatewayDown + MenuStatus.GatewayConnecting +
                 MenuStatus.GatewayUp + MenuStatus.KiwoomUnknown + MenuStatus.KiwoomDown + MenuStatus.Kiwoom(live).text + "0123456789";
