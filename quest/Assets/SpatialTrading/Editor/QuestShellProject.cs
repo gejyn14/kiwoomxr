@@ -387,7 +387,7 @@ namespace SpatialTrading.Editor
             return false;
         }
 
-        /// <summary>Panels with a dock button and tray icon (every panel but the article).</summary>
+        /// <summary>Panels with a dock button (every panel but the article).</summary>
         private static int DockedCount => ((PanelId[])Enum.GetValues(typeof(PanelId))).Count(SpreadLayout.Docked);
 
         /// <summary>One-point grab, kinematic, no throw; rotation X and Z locked (pitch and roll stay 0), scale fixed.</summary>
@@ -679,12 +679,15 @@ namespace SpatialTrading.Editor
         {
             var workspace = Object.FindFirstObjectByType<SpreadWorkspace>();
             var tray = Object.FindFirstObjectByType<PalmTray>();
+            if (tray == null) throw new BuildFailedException("Expected one PalmTray.");
             var dock = new SerializedObject(workspace).FindProperty("_dock").objectReferenceValue as SpreadDock;
             var docks = Object.FindObjectsByType<SpreadDock>(FindObjectsInactive.Include, FindObjectsSortMode.None);
             if (docks.Length != 2 || dock == null || dock.Canvas == null || tray.Dock == null || tray.Dock == dock || tray.Dock.Canvas == null ||
                 !docks.Contains(dock) || !docks.Contains(tray.Dock))
                 throw new BuildFailedException("Expected the workspace's SpreadDock and one palm SpreadDock.");
             if (!tray.PalmGesture) throw new BuildFailedException("Palm gesture detection must be on by default.");
+            if (PalmTray.PinnedOffset.z >= SpreadWorkspace.HandDistance - 0.03f)
+                throw new BuildFailedException("The pinned palm dock must sit nearer than the hand plane.");
             if (tray.TrayRoot == null || tray.TrayRoot.gameObject.activeSelf) throw new BuildFailedException("The palm tray must be saved inactive.");
             if (!tray.Dock.transform.IsChildOf(tray.TrayRoot) || dock.transform.IsChildOf(tray.TrayRoot))
                 throw new BuildFailedException("The palm dock must sit under the tray root and the fixed dock outside it.");
@@ -750,7 +753,7 @@ namespace SpatialTrading.Editor
         /// 메뉴, or ⚙ only when the project font has U+2699. A copy is opened in a
         /// scratch preview scene (the saved scene is never touched) with each kind of link line: every line fits its row,
         /// every button is at least 55 mm with press feedback and inside the card, and the open card clears the dock. The
-        /// card follows the 메뉴 button sideways as the dock grows, so clearing it here clears it at every dock width.
+        /// dock's right end is pinned, so the 메뉴 button does not move as the dock grows.
         /// </summary>
         private static void ValidateMenu()
         {
@@ -774,7 +777,9 @@ namespace SpatialTrading.Editor
             var font = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(Generated + "/NotoSansKR.asset");
             if (font == null) throw new BuildFailedException("Project font missing: " + Generated + "/NotoSansKR.asset");
             var gearLabel = dock.MenuButtonRect.GetComponentInChildren<TMP_Text>(true);
-            var palmGearLabel = Object.FindFirstObjectByType<PalmTray>().Dock.MenuButtonRect.GetComponentInChildren<TMP_Text>(true);
+            var palmTray = Object.FindFirstObjectByType<PalmTray>();
+            if (palmTray == null) throw new BuildFailedException("Expected one PalmTray.");
+            var palmGearLabel = palmTray.Dock.MenuButtonRect.GetComponentInChildren<TMP_Text>(true);
             var texts = menu.GetComponentsInChildren<TMP_Text>(true).Append(gearLabel).Append(palmGearLabel).ToArray();
             foreach (var text in texts)
                 if (text == null || text.font != font) throw new BuildFailedException("App menu text " + (text != null ? text.name : "(none)") + " must use the project font.");

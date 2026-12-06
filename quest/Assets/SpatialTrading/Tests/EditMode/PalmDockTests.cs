@@ -212,5 +212,95 @@ namespace SpatialTrading.Tests
             s.Workspace.SetInputFocus(true);
             Assert.That(group.alpha, Is.EqualTo(1f));
         }
+
+        private static void Step(Spread s, PalmTray.PalmState state, Vector3 palm, float now) =>
+            Invoke(s.Tray, "Step", state, palm, now);
+
+        private static void SetEngaged(Spread s, Func<bool> engaged) =>
+            typeof(PalmTray).GetField("Engaged", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(s.Tray, engaged);
+
+        [Test]
+        public void Pressing_the_palm_docks_reset_keeps_a_palm_shown_dock_shown()
+        {
+            var s = Build();
+            ShowForPalm(s);
+            var reset = s.Tray.Dock.Entries.First(e => e.Kind == SpreadDock.EntryKind.Reset);
+            Assert.That(s.Tray.Dock.TryPress(reset.Collider), Is.True);
+            Assert.That(s.Tray.IsShown, Is.True);
+        }
+
+        [Test]
+        public void Pressing_the_palm_docks_reset_keeps_a_pinned_dock_pinned()
+        {
+            var s = Build();
+            s.Tray.Pin();
+            var reset = s.Tray.Dock.Entries.First(e => e.Kind == SpreadDock.EntryKind.Reset);
+            Assert.That(s.Tray.Dock.TryPress(reset.Collider), Is.True);
+            Assert.That(s.Tray.IsShown, Is.True);
+            Assert.That(s.Tray.IsPinned, Is.True);
+        }
+
+        [Test]
+        public void Pinned_palm_dock_sits_nearer_than_the_hand_plane() =>
+            Assert.That(PalmTray.PinnedOffset.z, Is.LessThan(SpreadWorkspace.HandDistance - .03f));
+
+        [Test]
+        public void Lost_hand_for_under_the_grace_keeps_the_dock_shown()
+        {
+            var s = Build();
+            ShowForPalm(s);
+            Step(s, PalmTray.PalmState.Unknown, default, 10f);
+            Step(s, PalmTray.PalmState.Unknown, default, 10f + PalmTray.LostHandGraceSeconds - .1f);
+            Assert.That(s.Tray.IsShown, Is.True);
+        }
+
+        [Test]
+        public void Lost_hand_for_the_grace_hides_the_dock()
+        {
+            var s = Build();
+            ShowForPalm(s);
+            Step(s, PalmTray.PalmState.Unknown, default, 10f);
+            Step(s, PalmTray.PalmState.Unknown, default, 10f + PalmTray.LostHandGraceSeconds);
+            Assert.That(s.Tray.IsShown, Is.False);
+        }
+
+        [Test]
+        public void Unknown_never_shows_the_dock()
+        {
+            var s = Build();
+            Step(s, PalmTray.PalmState.Unknown, default, 0f);
+            Step(s, PalmTray.PalmState.Unknown, default, 1f);
+            Assert.That(s.Tray.IsShown, Is.False);
+        }
+
+        [Test]
+        public void Palm_away_for_the_hide_delay_hides_the_dock()
+        {
+            var s = Build();
+            ShowForPalm(s);
+            Step(s, PalmTray.PalmState.Away, default, 10f);
+            Step(s, PalmTray.PalmState.Away, default, 10f + PalmTray.HideAfterSeconds - .1f);
+            Assert.That(s.Tray.IsShown, Is.True);
+            Step(s, PalmTray.PalmState.Away, default, 10f + PalmTray.HideAfterSeconds);
+            Assert.That(s.Tray.IsShown, Is.False);
+        }
+
+        [Test]
+        public void Engaged_dock_neither_hides_nor_moves()
+        {
+            var s = Build();
+            ShowForPalm(s);
+            var p = new Vector3(.1f, 1.0f, .4f);
+            Step(s, PalmTray.PalmState.Up, p, 10f);
+            var at = s.Tray.TrayRoot.position;
+            SetEngaged(s, () => true);
+            Step(s, PalmTray.PalmState.Away, p, 11f);
+            Step(s, PalmTray.PalmState.Away, p, 20f);
+            Step(s, PalmTray.PalmState.Unknown, p, 21f);
+            Step(s, PalmTray.PalmState.Unknown, p, 30f);
+            Step(s, PalmTray.PalmState.Up, p + new Vector3(.3f, 0f, 0f), 31f);
+            Assert.That(s.Tray.IsShown, Is.True);
+            Assert.That((s.Tray.TrayRoot.position - at).magnitude, Is.LessThan(1e-6f));
+        }
     }
 }

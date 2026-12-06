@@ -328,7 +328,7 @@ namespace SpatialTrading.Spread
             if (MenuOpen) _menu.Show(Link());
         }
 
-        /// <summary>Seats the menu's bottom-right corner just above the 메뉴 button (which moves right as panels are dismissed),
+        /// <summary>Seats the menu's bottom-right corner just above the 메뉴 button,
         /// <see cref="AppMenu.NearerMm"/> nearer than the dock, facing the workspace forward.</summary>
         private void PlaceMenu()
         {
@@ -611,7 +611,6 @@ namespace SpatialTrading.Spread
                     PlaceAt(panel, true);
                 }
             }
-            if (_tray != null) _tray.Hide();
             _rendered.Clear(); // every panel draws afresh after a reset
             Render();
             LayoutChanged?.Invoke();

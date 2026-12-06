@@ -17,11 +17,17 @@ namespace SpatialTrading.Spread
         public const float PalmUpDot = 0.7f;
         public const float ShowAfterSeconds = 0.4f;
         public const float HideAfterSeconds = 0.6f;
+        public const float LostHandGraceSeconds = 1.5f;
+        /// <summary>Palm detection result: Up; Away (a confident left hand whose palm is not up); Unknown (no connected,
+        /// high-confidence left hand, or joints missing).</summary>
+        public enum PalmState { Up, Away, Unknown }
+        /// <summary>Continuous Unknown for this long (s) hides a shown palm dock; shorter drops hold it as it is.</summary>
         public const float AboveHand = 0.12f;
         /// <summary>The tray follows the palm only after it has moved this far (m), so hand tremor does not shake it.</summary>
         public const float FollowDeadband = 0.02f;
-        /// <summary>Pinned (no hands) position: ahead of the head and below the eye-plane panels.</summary>
-        public static readonly Vector3 PinnedOffset = new Vector3(0f, -0.17f, 0.5f);
+        /// <summary>Pinned (no hands) position: ahead of the head, below the eye-plane panels and nearer than the 0.45 m hand
+        /// plane (z 0.40), so it is not behind the 주문창 and clicks reach it.</summary>
+        public static readonly Vector3 PinnedOffset = new Vector3(0f, -0.17f, 0.40f);
 
         /// <summary>Palm-pose detection can collide with Quest's system palm gesture; T and the controller Y button
         /// also pin the tray (development aid).</summary>
@@ -37,7 +43,13 @@ namespace SpatialTrading.Spread
         private const int MaxHandSearches = 5;
         private bool _pinned;
         private bool _palmShown;
-        private float _palmUpSince = -1f, _palmAwaySince = -1f;
+        private float _palmUpSince = -1f, _palmAwaySince = -1f, _unknownSince = -1f;
+        private Oculus.Interaction.PokeInteractable[] _pokes = new Oculus.Interaction.PokeInteractable[0];
+        private Oculus.Interaction.RayInteractable[] _rays = new Oculus.Interaction.RayInteractable[0];
+
+        /// <summary>True while the palm dock is being interacted with (any of its poke or ray interactables hovered or
+        /// selected): it then holds position and stays shown. Replaced by tests.</summary>
+        internal System.Func<bool> Engaged;
         private bool _placed;
         private Vector3 _placedPalm;
 
@@ -52,7 +64,7 @@ namespace SpatialTrading.Spread
             _workspace = workspace; _root = root; _dock = dock;
         }
 
-        /// <summary>Short tray label for a panel.</summary>
+        /// <summary>Dock button label for a panel.</summary>
         public static string Abbreviation(PanelId id)
         {
             switch (id)
@@ -70,6 +82,12 @@ namespace SpatialTrading.Spread
         private void Awake()
         {
             if (_workspace != null) _workspace.LayoutChanged += Refresh;
+            if (_dock != null)
+            {
+                _pokes = _dock.GetComponentsInChildren<Oculus.Interaction.PokeInteractable>(true);
+                _rays = _dock.GetComponentsInChildren<Oculus.Interaction.RayInteractable>(true);
+            }
+            if (Engaged == null) Engaged = InteractablesEngaged;
             if (_root != null) _root.gameObject.SetActive(false);
         }
 
@@ -92,11 +110,20 @@ namespace SpatialTrading.Spread
             PlacePinned();
         }
 
+        private bool InteractablesEngaged()
+        {
+            foreach (var poke in _pokes)
+                if (poke != null && (poke.State == Oculus.Interaction.InteractableState.Hover || poke.State == Oculus.Interaction.InteractableState.Select)) return true;
+            foreach (var ray in _rays)
+                if (ray != null && (ray.State == Oculus.Interaction.InteractableState.Hover || ray.State == Oculus.Interaction.InteractableState.Select)) return true;
+            return false;
+        }
+
         public void Hide()
         {
             _pinned = false;
             _palmShown = false;
-            _palmUpSince = _palmAwaySince = -1f;
+            _palmUpSince = _palmAwaySince = _unknownSince = -1f;
             _placed = false;
             if (_root != null) _root.gameObject.SetActive(false);
         }
@@ -122,24 +149,44 @@ namespace SpatialTrading.Spread
             if (_workspace != null && !_workspace.HasInputFocus) return; // system menu up: frozen
             if (OVRInput.GetDown(OVRInput.Button.Four)) Toggle(); // controller Y
             if (_pinned || !_palmGesture) return;
-            var palmUp = TryPalm(out var palm);
-            var now = Time.unscaledTime;
-            if (palmUp)
+            var state = TryPalm(out var palm);
+            Step(state, palm, Time.unscaledTime);
+        }
+
+        /// <summary>One frame of palm logic. Only a confident Away starts the hide timer; Unknown holds the state and hides
+        /// after <see cref="LostHandGraceSeconds"/>, and never shows. While the dock is engaged it neither moves nor hides.</summary>
+        internal void Step(PalmState state, Vector3 palm, float now)
+        {
+            if (_palmShown && Engaged != null && Engaged())
             {
-                _palmAwaySince = -1f;
-                if (_palmUpSince < 0f) _palmUpSince = now;
-                if (!_palmShown && now - _palmUpSince >= ShowAfterSeconds) { _palmShown = true; Show(); }
+                _palmAwaySince = _unknownSince = -1f;
+                return;
             }
-            else
+            switch (state)
             {
-                _palmUpSince = -1f;
-                if (_palmShown)
-                {
-                    if (_palmAwaySince < 0f) _palmAwaySince = now;
-                    if (now - _palmAwaySince >= HideAfterSeconds) Hide();
-                }
+                case PalmState.Up:
+                    _palmAwaySince = _unknownSince = -1f;
+                    if (_palmUpSince < 0f) _palmUpSince = now;
+                    if (!_palmShown && now - _palmUpSince >= ShowAfterSeconds) { _palmShown = true; Show(); }
+                    if (_palmShown) FacePalm(palm);
+                    break;
+                case PalmState.Away:
+                    _palmUpSince = _unknownSince = -1f;
+                    if (_palmShown)
+                    {
+                        if (_palmAwaySince < 0f) _palmAwaySince = now;
+                        if (now - _palmAwaySince >= HideAfterSeconds) Hide();
+                    }
+                    break;
+                default:
+                    _palmUpSince = -1f;
+                    if (_palmShown)
+                    {
+                        if (_unknownSince < 0f) _unknownSince = now;
+                        if (now - _unknownSince >= LostHandGraceSeconds) Hide();
+                    }
+                    break;
             }
-            if (_palmShown && palmUp) FacePalm(palm);
         }
 
         /// <summary>Places the tray above the palm: at once on the first call after each show, then only when the palm has
@@ -157,7 +204,7 @@ namespace SpatialTrading.Spread
         }
 
         /// <summary>Left hand palm facing up, from wrist/index/middle/pinky joints (no handedness-specific palm axis).</summary>
-        private bool TryPalm(out Vector3 palm)
+        private PalmState TryPalm(out Vector3 palm)
         {
             palm = default;
             if (_hands.Count == 0 && _handSearches < MaxHandSearches && Time.unscaledTime >= _nextHandSearch)
@@ -179,9 +226,9 @@ namespace SpatialTrading.Spread
                 var normal = Vector3.Cross(index.position - pinky.position, middle.position - wrist.position);
                 if (normal.sqrMagnitude < 1e-8f) continue;
                 palm = (wrist.position + middle.position) * .5f;
-                return Vector3.Dot(normal.normalized, Vector3.up) > PalmUpDot;
+                return Vector3.Dot(normal.normalized, Vector3.up) > PalmUpDot ? PalmState.Up : PalmState.Away;
             }
-            return false;
+            return PalmState.Unknown;
         }
 
         /// <summary>Refreshes the hosted dock and re-centres its canvas on the tray root (its top-right pivot moves as it grows).</summary>
