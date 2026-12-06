@@ -17,6 +17,8 @@ namespace SpatialTrading.Components
         public static readonly Color Amber = new Color32(0xFF, 0xB3, 0x00, 0xFF);
         public static readonly Color Ink = new Color32(0xE6, 0xFD, 0xFF, 0xFF);
         public static readonly Color Muted = From(HoloPalette.Muted);
+        /// <summary>A live link (the menu's status dot).</summary>
+        public static readonly Color Live = new Color32(0x4A, 0xDE, 0x80, 0xFF);
         public static readonly Color AskInk = new Color32(0x7F, 0xDC, 0xFF, 0xFF);
         public static readonly Color BrightCyan = new Color32(0xA6, 0xF7, 0xFF, 0xFF);
         /// <summary>Dark translucent fill (top of the gradient); the bottom is a darker shade of it.</summary>

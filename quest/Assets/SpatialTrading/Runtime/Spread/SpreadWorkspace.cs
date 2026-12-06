@@ -35,6 +35,7 @@ namespace SpatialTrading.Spread
         [SerializeField] private MarketDataSession _market;
         [SerializeField] private PalmTray _tray;
         [SerializeField] private SpreadDock _dock;
+        [SerializeField] private AppMenu _menu;
         [SerializeField] private SpreadPanel[] _panels = new SpreadPanel[0];
 
         private readonly SpreadLayout _layout = SpreadLayout.TraderDefault();
@@ -90,8 +91,9 @@ namespace SpatialTrading.Spread
         public IReadOnlyList<SpreadPanel> Panels => _panels;
         public SpreadPanel Panel(PanelId id) => _byId.TryGetValue(id, out var p) ? p : null;
 
-        public void Configure(Transform head, Camera eye, MarketDataSession market, PalmTray tray, SpreadPanel[] panels, SpreadDock dock = null)
-        { _head = head; _eye = eye; _market = market; _tray = tray; _panels = panels; _dock = dock; }
+        public void Configure(Transform head, Camera eye, MarketDataSession market, PalmTray tray, SpreadPanel[] panels,
+            SpreadDock dock = null, AppMenu menu = null)
+        { _head = head; _eye = eye; _market = market; _tray = tray; _panels = panels; _dock = dock; _menu = menu; }
 
         /// <summary>Panel centre in workspace space (x right, y up, z forward; metres from the head), in the plane's cells.</summary>
         public static Vector3 LocalCenter(PanelRect r)
@@ -164,11 +166,27 @@ namespace SpatialTrading.Spread
                 }
             }
             if (_market != null) _market.Changed += Render;
+            if (_market != null) _market.Changed += RefreshMenu;
+            if (_menu != null)
+            {
+                _menu.RecenterRequested += MenuRecenter;
+                _menu.ResetRequested += MenuReset;
+                _menu.QuitRequested += MenuQuit;
+            }
+            LayoutChanged += PlaceMenu;
         }
 
         private void OnDestroy()
         {
             if (_market != null) _market.Changed -= Render;
+            if (_market != null) _market.Changed -= RefreshMenu;
+            if (_menu != null)
+            {
+                _menu.RecenterRequested -= MenuRecenter;
+                _menu.ResetRequested -= MenuReset;
+                _menu.QuitRequested -= MenuQuit;
+            }
+            LayoutChanged -= PlaceMenu;
             if (_input != null) _input.trackingOriginUpdated -= OnTrackingOriginUpdated;
             _input = null;
         }
@@ -254,12 +272,72 @@ namespace SpatialTrading.Spread
         private void PlaceAll(bool animate)
         {
             if (_dock != null) _dock.Place();
+            PlaceMenu();
             foreach (var panel in _panels)
             {
                 // Dismissed or mid-flight panels keep their own motion; Restore and Reset place them again.
                 if (panel == null || _layout.IsDismissed(panel.Id) || panel.IsFlying) continue;
                 PlaceAt(panel, animate);
             }
+        }
+
+        // ---------- app menu ----------
+
+        public bool MenuOpen => _menu != null && _menu.IsOpen;
+
+        public void ToggleMenu()
+        {
+            if (MenuOpen) CloseMenu();
+            else OpenMenu();
+        }
+
+        /// <summary>Opens the app menu above the dock's ⚙ button with the current link lines.</summary>
+        public void OpenMenu()
+        {
+            if (_menu == null) return;
+            _menu.Show(Link());
+            PlaceMenu();
+        }
+
+        public void CloseMenu()
+        {
+            if (_menu != null) _menu.Hide();
+        }
+
+        private void MenuRecenter() { CloseMenu(); Recenter(); }
+        private void MenuReset() { CloseMenu(); Reset(); }
+        private static void MenuQuit() => AppQuit.Quit();
+
+        private LinkSnapshot Link() =>
+            _market != null ? _market.Link : new LinkSnapshot(false, false, null, null, false, null);
+
+        private void RefreshMenu()
+        {
+            if (MenuOpen) _menu.Show(Link());
+        }
+
+        /// <summary>Seats the menu's bottom-right corner just above the ⚙ button (which moves right as panels are dismissed),
+        /// <see cref="AppMenu.NearerMm"/> nearer than the eye plane, facing the workspace forward.</summary>
+        private void PlaceMenu()
+        {
+            if (!MenuOpen) return; // a closed menu is placed when it opens
+            Vector3 topRight;
+            var gear = _dock != null ? _dock.MenuButtonRect : null;
+            if (gear != null)
+            {
+                _dock.Refresh(); // lay the dock out first: it may not have seen this layout change yet
+                var corners = new Vector3[4];
+                gear.GetWorldCorners(corners);
+                topRight = corners[2];
+            }
+            else
+            {
+                // No dock: where its ⚙ button sits with nothing dismissed.
+                var local = SpreadDock.LocalTopLeft + new Vector3((SpreadLayout.DockWidthMm(0) - SpreadDock.PadMm) * .001f,
+                    -(SpreadDock.HeightMm - SpreadDock.ButtonHeightMm) * .5f * .001f, 0f);
+                topRight = _originPosition + _originRotation * local;
+            }
+            _menu.Place(topRight + _originRotation * new Vector3(0f, AppMenu.LiftMm * .001f, -AppMenu.NearerMm * .001f), _originRotation);
         }
 
         // ---------- selection and order ticket ----------
@@ -316,18 +394,21 @@ namespace SpatialTrading.Spread
             if (keyboard != null)
             {
                 if (keyboard.rKey.wasPressedThisFrame) Reset();
+                if (keyboard.mKey.wasPressedThisFrame) ToggleMenu();
                 if (keyboard.tKey.wasPressedThisFrame && _tray != null) _tray.Toggle();
                 if (keyboard.digit1Key.wasPressedThisFrame) SelectInstrument(TraderCatalog.Charts[0]);
                 if (keyboard.digit2Key.wasPressedThisFrame) SelectInstrument(TraderCatalog.Charts[1]);
                 if (keyboard.digit3Key.wasPressedThisFrame) SelectInstrument(TraderCatalog.Charts[2]);
                 if (keyboard.digit4Key.wasPressedThisFrame) SelectInstrument(TraderCatalog.Charts[3]);
             }
+            if (OVRInput.GetDown(OVRInput.Button.Start)) ToggleMenu(); // left controller ≡
             if (!XRSettings.isDeviceActive) UpdateMouse();
         }
 
         /// <summary>1 s session clock (KST). A session change re-selects the same instrument: the ticket has no SetSession.</summary>
         private void Tick()
         {
+            RefreshMenu(); // the heartbeat age grows without a Changed
             var now = NowKst;
             var session = TradingSessions.SessionAt(now);
             if (session != _session)
@@ -705,6 +786,7 @@ namespace SpatialTrading.Spread
             {
                 if (!Physics.Raycast(ray, out var hit, 6f)) return;
                 if (_dock != null && _dock.TryPress(hit.collider)) return;
+                if (_menu != null && _menu.TryPress(hit.collider)) return;
                 _pressAt = at;
                 _pressPoint = hit.point;
                 var panel = hit.collider.GetComponentInParent<SpreadPanel>();

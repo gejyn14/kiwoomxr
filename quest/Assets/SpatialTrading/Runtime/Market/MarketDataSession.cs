@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using SpatialTrading.Components;
 using SpatialTrading.Domain;
 using UnityEngine;
 
@@ -40,8 +41,23 @@ namespace SpatialTrading.Market
         private string _brokerReason; // non-null while the last heartbeat reported the broker disconnected
         private bool _heartbeatLost;
         private float? _heartbeatAt;
+        private bool _heartbeatSeen; // a real heartbeat since the stream started (_heartbeatAt also marks the subscription)
         private bool _dirty;
         public bool IsPreview => _preview;
+
+        /// <summary>The link state for the menu, read now: the heartbeat age keeps growing between <see cref="Changed"/>
+        /// events, and an age past the limit counts as lost even before <c>Update</c> notices. No age before the first
+        /// heartbeat.</summary>
+        public LinkSnapshot Link
+        {
+            get
+            {
+                double? age = _heartbeatSeen && _heartbeatAt.HasValue ? Time.unscaledTime - _heartbeatAt.Value : (double?)null;
+                var lost = _heartbeatLost || age > HeartbeatLimitSeconds;
+                return new LinkSnapshot(_preview, _codes.Count > 0, _linkReason, _brokerReason, lost, age);
+            }
+        }
+
         public void Configure(bool preview)
         {
             if (preview != _preview) ClearCache(); // synthetic values never survive into gateway mode, nor live ones into preview
@@ -178,7 +194,7 @@ namespace SpatialTrading.Market
         {
             if (_stream != null) _stream.Close();
             _codes.Clear();
-            _linkReason = null; _brokerReason = null; _heartbeatLost = false; _heartbeatAt = null;
+            _linkReason = null; _brokerReason = null; _heartbeatLost = false; _heartbeatAt = null; _heartbeatSeen = false;
         }
 
         private void ClearCache()
@@ -213,6 +229,7 @@ namespace SpatialTrading.Market
         {
             if (_preview || _codes.Count == 0) return;
             _heartbeatAt = Time.unscaledTime;
+            _heartbeatSeen = true;
             var broker = beat.BrokerConnected ? null : beat.Reason ?? "BROKER_DISCONNECTED";
             var changed = _linkReason != null || _heartbeatLost || _brokerReason != broker;
             _linkReason = null; _heartbeatLost = false; _brokerReason = broker;

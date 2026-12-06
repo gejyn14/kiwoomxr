@@ -1,0 +1,306 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using NUnit.Framework;
+using SpatialTrading.Components;
+using SpatialTrading.Domain;
+using SpatialTrading.Market;
+using SpatialTrading.Spread;
+using UnityEngine;
+using UnityEngine.UI;
+using Object = UnityEngine.Object;
+
+namespace SpatialTrading.Tests
+{
+    /// <summary>
+    /// Unity-only (GameObjects, uGUI): run by the Unity test runner, excluded from tests/Domain/Domain.Tests.csproj.
+    /// </summary>
+    public sealed class AppMenuTests
+    {
+        private readonly List<Object> _made = new List<Object>();
+        private string _token, _url;
+        private Action _quit;
+
+        [SetUp]
+        public void SetUp()
+        {
+            // No gateway settings: nothing here may reach the network.
+            _token = Environment.GetEnvironmentVariable(MarketDataSession.EditorTokenVariable);
+            _url = Environment.GetEnvironmentVariable(MarketDataSession.EditorUrlVariable);
+            Environment.SetEnvironmentVariable(MarketDataSession.EditorTokenVariable, "test-only");
+            Environment.SetEnvironmentVariable(MarketDataSession.EditorUrlVariable, null);
+            _quit = AppQuit.Quit;
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            AppQuit.Quit = _quit;
+            Environment.SetEnvironmentVariable(MarketDataSession.EditorTokenVariable, _token);
+            Environment.SetEnvironmentVariable(MarketDataSession.EditorUrlVariable, _url);
+            foreach (var o in _made) if (o != null) Object.DestroyImmediate(o);
+            _made.Clear();
+        }
+
+        private sealed class Spread
+        {
+            public SpreadWorkspace Workspace;
+            public SpreadDock Dock;
+            public AppMenu Menu;
+            public Transform Head;
+        }
+
+        private GameObject Make(string name, params Type[] components)
+        {
+            var go = new GameObject(name, components);
+            _made.Add(go);
+            return go;
+        }
+
+        /// <summary>A workspace with one panel (관심종목), the dock and the menu, started (Awake, Start) unless asked not to.</summary>
+        private Spread Build(MarketDataSession market = null, bool start = true)
+        {
+            var head = Make("Head").transform;
+            head.SetPositionAndRotation(new Vector3(.3f, 1.5f, -.2f), Quaternion.Euler(0f, 20f, 0f));
+            var workspace = Make("Spread").AddComponent<SpreadWorkspace>();
+
+            var panelRoot = Make("Panel " + PanelId.Watchlist);
+            var content = new GameObject("Watchlist content", typeof(RectTransform));
+            content.transform.SetParent(panelRoot.transform, false);
+            var watchlist = content.AddComponent<WatchlistPanel>();
+            var panel = panelRoot.AddComponent<SpreadPanel>();
+            Set(panel, "_id", PanelId.Watchlist);
+            Set(panel, "_workspace", workspace);
+            Set(panel, "_content", watchlist);
+
+            var dockRoot = Make("Dock");
+            var surface = new GameObject("Dock surface", typeof(RectTransform), typeof(Canvas));
+            surface.transform.SetParent(dockRoot.transform, false);
+            surface.transform.localScale = Vector3.one * .001f;
+            var dock = dockRoot.AddComponent<SpreadDock>();
+            dock.Configure(workspace, (RectTransform)surface.transform);
+
+            var menu = Make("App Menu").AddComponent<AppMenu>();
+            menu.Configure(null);
+
+            workspace.Configure(head, null, market, null, new[] { panel }, dock, menu);
+            Invoke(workspace, "Awake");
+            Invoke(dock, "Awake");
+            if (start) Invoke(workspace, "Start");
+            return new Spread { Workspace = workspace, Dock = dock, Menu = menu, Head = head };
+        }
+
+        private static void Set(object target, string field, object value) =>
+            target.GetType().GetField(field, BindingFlags.Instance | BindingFlags.NonPublic).SetValue(target, value);
+
+        private static object Get(object target, string field) =>
+            target.GetType().GetField(field, BindingFlags.Instance | BindingFlags.NonPublic).GetValue(target);
+
+        private static void Invoke(object target, string method) =>
+            target.GetType().GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic).Invoke(target, null);
+
+        [Test]
+        public void Dock_has_menu_entry_last_and_always_shown()
+        {
+            var s = Build();
+            var entries = s.Dock.Entries;
+            var menu = entries.Last();
+            Assert.That(menu.Kind, Is.EqualTo(SpreadDock.EntryKind.Menu));
+            Assert.That(entries[entries.Length - 2].Kind, Is.EqualTo(SpreadDock.EntryKind.Reset));
+            Assert.That(entries.Count(e => e.Kind == SpreadDock.EntryKind.Menu), Is.EqualTo(1));
+            Assert.That(menu.Rect.sizeDelta.x, Is.EqualTo(SpreadDock.ButtonMm));
+            Assert.That(s.Dock.MenuButtonRect, Is.SameAs(menu.Rect));
+            var label = menu.Rect.GetComponentInChildren<TMPro.TMP_Text>(true).text;
+            Assert.That(label, Is.EqualTo("메뉴").Or.EqualTo("⚙"));
+
+            // Nothing dismissed: only 기본 배치로 and the menu button show, the menu button last.
+            s.Dock.Refresh();
+            Assert.That(menu.Button.gameObject.activeSelf, Is.True);
+            Assert.That(menu.Collider.gameObject.activeSelf, Is.True);
+            Assert.That(s.Dock.Canvas.sizeDelta.x, Is.EqualTo(SpreadLayout.DockWidthMm(0)));
+            var reset = entries.First(e => e.Kind == SpreadDock.EntryKind.Reset);
+            Assert.That(menu.Rect.anchoredPosition.x, Is.GreaterThan(reset.Rect.anchoredPosition.x));
+            var right = menu.Rect.anchoredPosition.x + menu.Rect.sizeDelta.x * .5f;
+            Assert.That(right, Is.EqualTo(SpreadLayout.DockWidthMm(0) - SpreadDock.PadMm).Within(.01f));
+
+            // One dismissed: still shown, still last, the dock one button wider.
+            s.Workspace.Layout.Dismiss(PanelId.Watchlist);
+            s.Dock.Refresh();
+            Assert.That(menu.Button.gameObject.activeSelf, Is.True);
+            Assert.That(s.Dock.Canvas.sizeDelta.x, Is.EqualTo(SpreadLayout.DockWidthMm(1)));
+            var shown = entries.Where(e => e.Button.gameObject.activeSelf).ToArray();
+            Assert.That(shown.Last(), Is.SameAs(menu));
+            Assert.That(shown.All(e => e == menu || e.Rect.anchoredPosition.x < menu.Rect.anchoredPosition.x), Is.True);
+        }
+
+        [Test]
+        public void Dock_menu_button_toggles_menu()
+        {
+            var s = Build();
+            Assert.That(s.Workspace.MenuOpen, Is.False);
+            s.Dock.Entries.Last().Button.onClick.Invoke();
+            Assert.That(s.Workspace.MenuOpen, Is.True);
+            Assert.That(s.Menu.IsOpen, Is.True);
+        }
+
+        [Test]
+        public void Menu_toggle_opens_and_closes()
+        {
+            var s = Build();
+            Assert.That(s.Menu.IsOpen, Is.False, "starts closed");
+            s.Workspace.ToggleMenu();
+            Assert.That(s.Workspace.MenuOpen, Is.True);
+            s.Workspace.ToggleMenu();
+            Assert.That(s.Workspace.MenuOpen, Is.False);
+            s.Workspace.OpenMenu();
+            s.Workspace.OpenMenu();
+            Assert.That(s.Workspace.MenuOpen, Is.True);
+            s.Workspace.CloseMenu();
+            Assert.That(s.Workspace.MenuOpen, Is.False);
+        }
+
+        [Test]
+        public void Menu_sits_above_the_menu_button_nearer_than_the_panels()
+        {
+            var s = Build();
+            s.Workspace.OpenMenu();
+            var corners = new Vector3[4];
+            s.Dock.MenuButtonRect.GetWorldCorners(corners);
+            var buttonTopRight = corners[2];
+            var card = s.Menu.Canvas;
+            card.GetWorldCorners(corners);
+            var cardBottomRight = corners[3];
+            var rot = s.Workspace.Rotation;
+            var d = Quaternion.Inverse(rot) * (cardBottomRight - buttonTopRight);
+            Assert.That(d.x, Is.EqualTo(0f).Within(1e-4f), "right edges line up");
+            Assert.That(d.y, Is.GreaterThan(0f).And.LessThan(.02f), "just above the button");
+            Assert.That(d.z, Is.EqualTo(-AppMenu.NearerMm * .001f).Within(1e-4f), "nearer the viewer than the eye plane");
+            Assert.That(card.rect.width, Is.EqualTo(AppMenu.WidthMm));
+            Assert.That(card.rect.height, Is.EqualTo(AppMenu.HeightMm));
+            Assert.That(Quaternion.Angle(s.Menu.Canvas.rotation, rot), Is.LessThan(.01f));
+
+            // Recenter carries the menu with the dock.
+            s.Head.SetPositionAndRotation(new Vector3(-1f, 1.6f, 2f), Quaternion.Euler(0f, -70f, 0f));
+            s.Workspace.Recenter();
+            s.Dock.MenuButtonRect.GetWorldCorners(corners);
+            buttonTopRight = corners[2];
+            card.GetWorldCorners(corners);
+            d = Quaternion.Inverse(s.Workspace.Rotation) * (corners[3] - buttonTopRight);
+            Assert.That(d.x, Is.EqualTo(0f).Within(1e-4f));
+            Assert.That(d.z, Is.EqualTo(-AppMenu.NearerMm * .001f).Within(1e-4f));
+        }
+
+        [Test]
+        public void Menu_action_closes_menu()
+        {
+            var s = Build();
+            var ws = s.Workspace;
+            ws.Layout.Dismiss(PanelId.Watchlist);
+            ws.OpenMenu();
+            s.Menu.ResetButton.onClick.Invoke();
+            Assert.That(ws.MenuOpen, Is.False);
+            Assert.That(ws.Layout.IsDismissed(PanelId.Watchlist), Is.False, "기본 배치로 ran");
+
+            ws.OpenMenu();
+            s.Head.SetPositionAndRotation(new Vector3(2f, 1.4f, 1f), Quaternion.Euler(0f, 90f, 0f));
+            s.Menu.RecenterButton.onClick.Invoke();
+            Assert.That(ws.MenuOpen, Is.False);
+            Assert.That((ws.Origin - s.Head.position).magnitude, Is.LessThan(1e-4f), "정면으로 ran");
+        }
+
+        [Test]
+        public void Quit_calls_AppQuit()
+        {
+            var s = Build();
+            var quits = 0;
+            AppQuit.Quit = () => quits++;
+            s.Workspace.OpenMenu();
+            s.Menu.QuitButton.onClick.Invoke();
+            Assert.That(quits, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void Open_menu_ages_heartbeat_without_Changed()
+        {
+            var market = Make("Market").AddComponent<MarketDataSession>();
+            // A live stream whose last heartbeat was 14 s ago (set directly: no gateway, no Update, no Changed).
+            ((List<string>)Get(market, "_codes")).Add(TraderCatalog.Charts[0].Code);
+            Set(market, "_heartbeatSeen", true);
+            Set(market, "_heartbeatAt", (float?)(Time.unscaledTime - 14.2f));
+            var changed = 0;
+            market.Changed += () => changed++;
+            var s = Build(market, start: false);
+
+            s.Workspace.OpenMenu();
+            Assert.That(s.Menu.GatewayText, Is.EqualTo(MenuStatus.GatewayUp));
+            Assert.That(s.Menu.KiwoomText, Is.EqualTo("키움 연결됨 · 14초 전"));
+
+            Set(market, "_heartbeatAt", (float?)(Time.unscaledTime - 16.2f));
+            Invoke(s.Workspace, "Tick"); // the once-a-second refresh
+            Assert.That(s.Menu.GatewayText, Is.EqualTo(MenuStatus.GatewayDown));
+            Assert.That(s.Menu.KiwoomText, Is.EqualTo(MenuStatus.KiwoomUnknown));
+            Assert.That(changed, Is.EqualTo(0), "no Changed was raised");
+        }
+
+        [Test]
+        public void Link_before_first_heartbeat_has_no_age()
+        {
+            var market = Make("Market").AddComponent<MarketDataSession>();
+            ((List<string>)Get(market, "_codes")).Add(TraderCatalog.Charts[0].Code);
+            Set(market, "_heartbeatAt", (float?)Time.unscaledTime); // the subscription's window, not a heartbeat
+            var link = market.Link;
+            Assert.That(link.Streaming, Is.True);
+            Assert.That(link.HeartbeatAgeSeconds, Is.Null);
+            Assert.That(MenuStatus.Gateway(link).text, Is.EqualTo(MenuStatus.GatewayConnecting));
+        }
+
+        [Test]
+        public void Menu_buttons_are_at_least_55mm()
+        {
+            var s = Build();
+            s.Workspace.OpenMenu();
+            var buttons = s.Menu.Canvas.GetComponentsInChildren<Button>(true);
+            Assert.That(buttons.Length, Is.EqualTo(3));
+            foreach (var b in buttons)
+            {
+                var size = ((RectTransform)b.transform).rect.size;
+                Assert.That(size.x, Is.GreaterThanOrEqualTo(55f), b.name);
+                Assert.That(size.y, Is.GreaterThanOrEqualTo(55f), b.name);
+            }
+            var labels = buttons.Select(b => b.GetComponentInChildren<TMPro.TMP_Text>(true).text).ToArray();
+            Assert.That(labels, Is.EquivalentTo(new[] { "정면으로", "기본 배치로", "앱 종료" }));
+            var gear = s.Dock.MenuButtonRect.rect.size;
+            Assert.That(gear.x, Is.GreaterThanOrEqualTo(55f));
+            Assert.That(gear.y, Is.GreaterThanOrEqualTo(55f));
+        }
+
+        [Test]
+        public void Mouse_reaches_menu_buttons_through_their_colliders()
+        {
+            var s = Build();
+            s.Workspace.OpenMenu();
+            var quits = 0;
+            AppQuit.Quit = () => quits++;
+            var collider = s.Menu.QuitButton.GetComponentInChildren<BoxCollider>(true);
+            Assert.That(collider, Is.Not.Null);
+            Assert.That(s.Menu.TryPress(collider), Is.True);
+            Assert.That(quits, Is.EqualTo(1));
+            Assert.That(s.Menu.TryPress(s.Dock.Entries.Last().Collider), Is.False, "not one of the menu's");
+
+            s.Workspace.CloseMenu();
+            Assert.That(collider.gameObject.activeInHierarchy, Is.False, "a closed menu takes no presses");
+            Assert.That(s.Menu.TryPress(collider), Is.False);
+        }
+
+        [Test]
+        public void SetDim_fades_the_card()
+        {
+            var s = Build();
+            s.Menu.SetDim(.35f);
+            Assert.That(s.Menu.Canvas.GetComponent<CanvasGroup>().alpha, Is.EqualTo(.35f).Within(1e-5f));
+            s.Menu.SetDim(1f);
+            Assert.That(s.Menu.Canvas.GetComponent<CanvasGroup>().alpha, Is.EqualTo(1f).Within(1e-5f));
+        }
+    }
+}

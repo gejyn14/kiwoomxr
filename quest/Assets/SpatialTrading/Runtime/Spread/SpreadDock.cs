@@ -8,8 +8,9 @@ using UnityEngine.UI;
 namespace SpatialTrading.Spread
 {
     /// <summary>
-    /// Always-visible restore dock under the left end of the eye row: one button per dismissed panel (short name) and
-    /// "기본 배치로" last. It grows to the right with its content, stays flat and follows the workspace origin and rotation.
+    /// Always-visible restore dock under the left end of the eye row: one button per dismissed panel (short name), then
+    /// "기본 배치로" and the app menu button (⚙) last. It grows to the right with its content, stays flat and follows the
+    /// workspace origin and rotation.
     /// The editor's mouse fallback reaches the buttons through <see cref="TryPress"/> (one collider each).
     /// </summary>
     public sealed class SpreadDock : MonoBehaviour
@@ -23,10 +24,12 @@ namespace SpatialTrading.Spread
         /// <summary>Top-left corner in workspace space: left edge at the eye row's x = −13 cells, top 5 mm under its bottom.</summary>
         public static readonly Vector3 LocalTopLeft = new Vector3(-13 * SpreadLayout.CellMeters, -7 * SpreadLayout.CellMeters - 0.005f, SpreadWorkspace.EyeDistance);
 
+        public enum EntryKind { Panel, Reset, Menu }
+
         [Serializable]
         public sealed class Entry
         {
-            public bool IsReset;
+            public EntryKind Kind;
             public PanelId Id;
             public Button Button;
             public RectTransform Rect;
@@ -39,8 +42,11 @@ namespace SpatialTrading.Spread
 
         public RectTransform Canvas => _canvas;
         public Entry[] Entries => _entries;
+        /// <summary>The ⚙ button: the app menu opens just above it.</summary>
+        public RectTransform MenuButtonRect => Array.Find(_entries, e => e != null && e.Kind == EntryKind.Menu)?.Rect;
 
-        /// <summary>Builds one button (and collider) per panel plus the reset button; the scene generator saves them.</summary>
+        /// <summary>Builds one button (and collider) per panel, the reset button and the menu button; the scene generator
+        /// saves them. The menu button reads ⚙ when the font has the glyph, otherwise 메뉴.</summary>
         public void Configure(SpreadWorkspace workspace, RectTransform canvas, TMP_FontAsset font = null)
         {
             _workspace = workspace;
@@ -48,15 +54,16 @@ namespace SpatialTrading.Spread
             canvas.pivot = canvas.anchorMin = canvas.anchorMax = new Vector2(0f, 1f);
             canvas.anchoredPosition = Vector2.zero;
             var list = new System.Collections.Generic.List<Entry>();
-            foreach (PanelId id in Enum.GetValues(typeof(PanelId))) if (SpreadLayout.Docked(id)) list.Add(Build(false, id, PalmTray.Abbreviation(id), ButtonMm, font));
-            list.Add(Build(true, default, "기본 배치로", ResetWidthMm, font));
+            foreach (PanelId id in Enum.GetValues(typeof(PanelId))) if (SpreadLayout.Docked(id)) list.Add(Build(EntryKind.Panel, id, PalmTray.Abbreviation(id), ButtonMm, font));
+            list.Add(Build(EntryKind.Reset, default, "기본 배치로", ResetWidthMm, font));
+            list.Add(Build(EntryKind.Menu, default, font != null && font.HasCharacter('\u2699') ? "\u2699" : "메뉴", ButtonMm, font));
             _entries = list.ToArray();
             Refresh();
         }
 
-        private Entry Build(bool isReset, PanelId id, string text, float width, TMP_FontAsset font)
+        private Entry Build(EntryKind kind, PanelId id, string text, float width, TMP_FontAsset font)
         {
-            var name = isReset ? "Dock reset" : "Dock " + id;
+            var name = kind == EntryKind.Reset ? "Dock reset" : kind == EntryKind.Menu ? "Dock menu" : "Dock " + id;
             var button = Holo.Button(_canvas, name);
             var rect = (RectTransform)button.transform;
             rect.sizeDelta = new Vector2(width, ButtonHeightMm);
@@ -67,7 +74,7 @@ namespace SpatialTrading.Spread
             label.rectTransform.offsetMin = label.rectTransform.offsetMax = Vector2.zero;
             var holder = new GameObject(name + " collider");
             holder.transform.SetParent(transform, false);
-            return new Entry { IsReset = isReset, Id = id, Button = button, Rect = rect, Collider = holder.AddComponent<BoxCollider>() };
+            return new Entry { Kind = kind, Id = id, Button = button, Rect = rect, Collider = holder.AddComponent<BoxCollider>() };
         }
 
         private void Awake()
@@ -89,8 +96,12 @@ namespace SpatialTrading.Spread
         private void Activate(Entry entry)
         {
             if (_workspace == null) return;
-            if (entry.IsReset) _workspace.Reset();
-            else _workspace.Restore(entry.Id);
+            switch (entry.Kind)
+            {
+                case EntryKind.Reset: _workspace.Reset(); break;
+                case EntryKind.Menu: _workspace.ToggleMenu(); break;
+                default: _workspace.Restore(entry.Id); break;
+            }
         }
 
         /// <summary>Mouse fallback: presses the button whose collider this is (its own click path, tick included).</summary>
@@ -106,7 +117,7 @@ namespace SpatialTrading.Spread
             return false;
         }
 
-        /// <summary>Shows a button for each dismissed panel, then "기본 배치로", and sizes the dock to fit.</summary>
+        /// <summary>Shows a button for each dismissed panel, then "기본 배치로" and ⚙ (always), and sizes the dock to fit.</summary>
         public void Refresh()
         {
             if (_canvas == null) return;
@@ -115,11 +126,11 @@ namespace SpatialTrading.Spread
             foreach (var entry in _entries)
             {
                 if (entry?.Rect == null) continue;
-                var on = entry.IsReset || (_workspace != null && _workspace.Layout.IsDismissed(entry.Id));
+                var on = entry.Kind != EntryKind.Panel || (_workspace != null && _workspace.Layout.IsDismissed(entry.Id));
                 entry.Button.gameObject.SetActive(on);
                 if (entry.Collider != null) entry.Collider.gameObject.SetActive(on);
                 if (!on) continue;
-                if (!entry.IsReset) count++;
+                if (entry.Kind == EntryKind.Panel) count++;
                 var width = entry.Rect.sizeDelta.x;
                 Holo.Place(entry.Button, x, (HeightMm - ButtonHeightMm) * .5f, width, ButtonHeightMm);
                 if (entry.Collider != null)
