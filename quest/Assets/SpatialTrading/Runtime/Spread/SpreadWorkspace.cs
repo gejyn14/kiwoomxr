@@ -19,7 +19,9 @@ namespace SpatialTrading.Spread
     /// and redraws the panels from <see cref="MarketDataSession"/>. Eye plane: 1.10 m ahead at head height, 50 mm cells.
     /// Hand plane: 0.45 m ahead, 0.24 m below, 35 mm cells at 0.7× scale. Grid panels face the workspace forward (yaw
     /// only). A released panel floats where it was let go (clamped to 0.40-3.0 m from the head) and turns to face the
-    /// wearer; its pose is kept relative to the origin, so Recenter carries it along. Nothing here sends an order.
+    /// wearer; its pose is kept relative to the origin, so Recenter carries it along. The app menu card can be grabbed and
+    /// moved the same way and reopens where it was left (<see cref="DropMenu"/>); Reset puts it back above the dock.
+    /// Nothing here sends an order.
     /// </summary>
     [DefaultExecutionOrder(100)]
     public sealed class SpreadWorkspace : MonoBehaviour
@@ -66,7 +68,7 @@ namespace SpatialTrading.Spread
         private bool _started;
         private readonly LatestRequest _articleRequest = new LatestRequest();
 
-        private enum MouseDrag { None, Move, Resize, Spin }
+        private enum MouseDrag { None, Move, Resize, Spin, Menu }
         private MouseDrag _drag;
         private SpreadPanel _dragPanel;
         private Transform _dragTarget;
@@ -74,6 +76,10 @@ namespace SpatialTrading.Spread
         private Vector3 _dragOffset;
         private Vector2 _pressAt;
         private Vector3 _pressPoint;
+
+        /// <summary>Where the menu card was dropped: workspace-relative position of its bottom-right corner, yaw and pitch from
+        /// the workspace forward, and the drawn scale. Null: it opens above the dock's 메뉴 button.</summary>
+        private (Vector3 local, float yawDeg, float pitchDeg, float scale)? _menuPose;
 
         private bool _hasFocus = true;
         /// <summary>Interactors this workspace switched off on focus loss (one already off stays off on return).</summary>
@@ -182,6 +188,8 @@ namespace SpatialTrading.Spread
                 _menu.RecenterRequested += MenuRecenter;
                 _menu.ResetRequested += MenuReset;
                 _menu.QuitRequested += MenuQuit;
+                _menu.MoveEnded += DropMenu;
+                _menu.MoveAbandoned += PlaceMenu;
             }
             LayoutChanged += PlaceMenu;
         }
@@ -195,6 +203,8 @@ namespace SpatialTrading.Spread
                 _menu.RecenterRequested -= MenuRecenter;
                 _menu.ResetRequested -= MenuReset;
                 _menu.QuitRequested -= MenuQuit;
+                _menu.MoveEnded -= DropMenu;
+                _menu.MoveAbandoned -= PlaceMenu;
             }
             LayoutChanged -= PlaceMenu;
             if (_input != null) _input.trackingOriginUpdated -= OnTrackingOriginUpdated;
@@ -328,11 +338,36 @@ namespace SpatialTrading.Spread
             if (MenuOpen) _menu.Show(Link());
         }
 
-        /// <summary>Seats the menu's bottom-right corner just above the 메뉴 button,
+        /// <summary>True while a dropped pose is stored: the menu reopens there, not above the 메뉴 button.</summary>
+        public bool MenuMoved => _menuPose.HasValue;
+
+        /// <summary>The menu card was let go at <paramref name="world"/> (its bottom-right corner): the panel drop rules, clamped
+        /// to 0.40-3.0 m from the head, facing the wearer and tilted toward the eyes, scale by plane. Stored relative to the origin.</summary>
+        public void DropMenu(Vector3 world)
+        {
+            var head = _head != null ? _head.position : _originPosition;
+            var fallbackYaw = _originRotation.eulerAngles.y;
+            var (x, z) = FreePlacement.ClampDistance(head.x, head.z, world.x, world.z, fallbackYaw);
+            var plane = FreePlacement.PlaneFor(head.x, head.z, x, z);
+            var yaw = FreePlacement.FacingYawDeg(head.x, head.z, x, z, fallbackYaw);
+            var horizontal = Mathf.Sqrt((x - head.x) * (x - head.x) + (z - head.z) * (z - head.z));
+            var pitch = FreePlacement.TiltDeg(head.y, world.y, horizontal);
+            var local = Quaternion.Inverse(_originRotation) * (new Vector3(x, world.y, z) - _originPosition);
+            _menuPose = (local, Mathf.DeltaAngle(fallbackYaw, yaw), pitch, SpreadLayout.ScaleFor(plane));
+            PlaceMenu();
+        }
+
+        /// <summary>Seats the menu where it was dropped, or else its bottom-right corner just above the 메뉴 button,
         /// <see cref="AppMenu.NearerMm"/> nearer than the dock, facing the workspace forward.</summary>
         private void PlaceMenu()
         {
-            if (!MenuOpen) return; // a closed menu is placed when it opens
+            if (!MenuOpen || _menu.IsMoving) return; // a closed menu is placed when it opens; a held one follows the hand
+            if (_menuPose.HasValue)
+            {
+                var f = _menuPose.Value;
+                _menu.Place(_originPosition + _originRotation * f.local, _originRotation * Quaternion.Euler(f.pitchDeg, f.yawDeg, 0f), f.scale);
+                return;
+            }
             Vector3 topRight;
             var gear = _dock != null ? _dock.MenuButtonRect : null;
             if (gear != null)
@@ -349,7 +384,7 @@ namespace SpatialTrading.Spread
                     -(SpreadDock.HeightMm - SpreadDock.ButtonHeightMm) * .5f * SpreadDock.Scale * .001f, 0f);
                 topRight = _originPosition + _originRotation * local;
             }
-            _menu.Place(topRight + _originRotation * new Vector3(0f, AppMenu.LiftMm * .001f, -AppMenu.NearerMm * .001f), _originRotation);
+            _menu.Place(topRight + _originRotation * new Vector3(0f, AppMenu.LiftMm * .001f, -AppMenu.NearerMm * .001f), _originRotation, AppMenu.Scale);
         }
 
         // ---------- input focus (system menu) ----------
@@ -394,6 +429,7 @@ namespace SpatialTrading.Spread
         {
             foreach (var panel in _panels) if (panel != null && panel.IsHeld) panel.EndHold();
             _drag = MouseDrag.None; _dragPanel = null; _dragTarget = null;
+            if (_menu != null && _menu.IsMoving) _menu.EndMove(false); // left where the pose says, no drop
         }
 
         // ---------- selection and order ticket ----------
@@ -589,6 +625,7 @@ namespace SpatialTrading.Spread
             var dismissed = new HashSet<PanelId>(_layout.Dismissed);
             _layout.Reset();
             _free.Clear();
+            _menuPose = null;
             CloseArticle();
             foreach (var panel in _panels)
             {
@@ -843,6 +880,14 @@ namespace SpatialTrading.Spread
                 if (!Physics.Raycast(ray, out var hit, 6f)) return;
                 if (_dock != null && _dock.TryPress(hit.collider)) return;
                 if (_tray != null && _tray.Dock != null && _tray.Dock.TryPress(hit.collider)) return;
+                if (_menu != null && _menu.IsCardBody(hit.collider))
+                {
+                    if (!_menu.BeginMove()) return;
+                    _drag = MouseDrag.Menu; _dragTarget = _menu.transform;
+                    _dragPlane = new UnityEngine.Plane(_dragTarget.forward, _dragTarget.position);
+                    _dragOffset = _dragPlane.Raycast(ray, out var md) ? _dragTarget.position - ray.GetPoint(md) : Vector3.zero;
+                    return;
+                }
                 if (_menu != null && _menu.TryPress(hit.collider)) return;
                 _pressAt = at;
                 _pressPoint = hit.point;
@@ -894,6 +939,7 @@ namespace SpatialTrading.Spread
                     if (tapped) OpenArticle(headline);
                     break;
                 }
+                case MouseDrag.Menu: _menu.EndMove(); break;
                 case MouseDrag.Resize: _dragPanel.EndResize(); break;
                 case MouseDrag.Spin: _dragPanel.EndSpin(); break;
             }

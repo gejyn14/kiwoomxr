@@ -254,6 +254,154 @@ namespace SpatialTrading.Tests
             Assert.That(d.z, Is.EqualTo(-AppMenu.NearerMm * .001f).Within(1e-4f));
         }
 
+        // ---------- movable menu ----------
+
+        private sealed class Grab { public GameObject[] Parts; }
+
+        private Grab GrabStandIn(Spread s)
+        {
+            var parts = new[] { Make("Menu grab body"), Make("Menu grab strip") };
+            var body = parts[0].AddComponent<BoxCollider>();
+            var strip = parts[1].AddComponent<BoxCollider>();
+            s.Menu.ConfigureGrab(null, body, strip, parts, null);
+            return new Grab { Parts = parts };
+        }
+
+        [Test]
+        public void Menu_hints_have_exact_copy()
+        {
+            Assert.That(AppMenu.QuitHintText, Is.EqualTo("종료 후 Meta 버튼으로 홈 메뉴"));
+            Assert.That(AppMenu.SystemHintText, Is.EqualTo("홈 · 시스템 메뉴: Meta 버튼 (또는 오른손 손바닥 핀치)"));
+            var s = Build();
+            var texts = s.Menu.Canvas.GetComponentsInChildren<TMPro.TMP_Text>(true);
+            var quitHint = texts.Single(t => t.text == AppMenu.QuitHintText);
+            var systemHint = texts.Single(t => t.text == AppMenu.SystemHintText);
+            Assert.That(quitHint.GetComponentInParent<Button>(), Is.Null);
+            Assert.That(systemHint.GetComponentInParent<Button>(), Is.Null);
+
+            var quit = s.Menu.QuitButton.GetComponent<RectTransform>();
+            var q = (RectTransform)quitHint.transform;
+            var card = s.Menu.Canvas;
+            Assert.That(q.localPosition.x - q.pivot.x * q.rect.width, Is.GreaterThan(quit.localPosition.x + quit.rect.width * .5f - 1f), "right of 앱 종료");
+            Assert.That(q.localPosition.y + (1f - q.pivot.y) * q.rect.height, Is.EqualTo(quit.localPosition.y + (1f - quit.pivot.y) * quit.rect.height).Within(1f), "same row (top edges)");
+            var h = (RectTransform)systemHint.transform;
+            var bottom = h.localPosition.y - h.pivot.y * h.rect.height;
+            Assert.That(bottom, Is.GreaterThanOrEqualTo(-card.pivot.y * card.rect.height - .01f), "inside the card");
+            Assert.That(h.localPosition.y + (1f - h.pivot.y) * h.rect.height, Is.LessThanOrEqualTo((1f - card.pivot.y) * card.rect.height + .01f));
+        }
+
+        [Test]
+        public void Menu_reopens_where_it_was_dropped()
+        {
+            var s = Build();
+            s.Workspace.OpenMenu();
+            var start = s.Menu.transform.position;
+            Assert.That(s.Menu.BeginMove(), Is.True);
+            s.Menu.transform.position = start + s.Workspace.Rotation * new Vector3(.3f, 0f, 0f);
+            var dropped = s.Menu.transform.position;
+            s.Menu.EndMove();
+            Assert.That(s.Workspace.MenuMoved, Is.True);
+            Assert.That(s.Menu.IsMoving, Is.False);
+            s.Workspace.CloseMenu();
+            s.Workspace.OpenMenu();
+            Assert.That(Vector3.Distance(s.Menu.transform.position, dropped), Is.LessThan(1e-4f));
+            var h = s.Head.position;
+            var yaw = FreePlacement.FacingYawDeg(h.x, h.z, dropped.x, dropped.z, 0f);
+            Assert.That(Mathf.DeltaAngle(s.Menu.transform.eulerAngles.y, yaw), Is.EqualTo(0f).Within(.01f));
+        }
+
+        [Test]
+        public void Menu_still_release_keeps_pose()
+        {
+            var s = Build();
+            s.Workspace.OpenMenu();
+            var start = s.Menu.transform.position;
+            var raised = 0;
+            s.Menu.MoveEnded += _ => raised++;
+            Assert.That(s.Menu.BeginMove(), Is.True);
+            s.Menu.transform.position = start + Vector3.up * .01f;
+            s.Menu.EndMove();
+            Assert.That(raised, Is.EqualTo(0));
+            Assert.That(s.Workspace.MenuMoved, Is.False);
+            Assert.That(Vector3.Distance(s.Menu.transform.position, start), Is.LessThan(1e-4f), "back above the 메뉴 button");
+        }
+
+        private void DropAt(Spread s, float meters)
+        {
+            s.Workspace.OpenMenu();
+            var h = s.Head.position;
+            var at = new Vector3(h.x, 1.2f, h.z + meters);
+            s.Workspace.DropMenu(at);
+        }
+
+        [Test]
+        public void Menu_drop_follows_panel_distance_and_scale_rules()
+        {
+            var s = Build();
+            DropAt(s, .2f);
+            var h = s.Head.position;
+            var p = s.Menu.transform.position;
+            Assert.That(Mathf.Sqrt((p.x - h.x) * (p.x - h.x) + (p.z - h.z) * (p.z - h.z)), Is.EqualTo(.40f).Within(1e-3f));
+            Assert.That(s.Menu.transform.lossyScale.x, Is.EqualTo(.7f).Within(1e-5f));
+            DropAt(s, 1.2f);
+            Assert.That(s.Menu.transform.lossyScale.x, Is.EqualTo(1f).Within(1e-5f));
+            DropAt(s, 5f);
+            p = s.Menu.transform.position;
+            Assert.That(Mathf.Sqrt((p.x - h.x) * (p.x - h.x) + (p.z - h.z) * (p.z - h.z)), Is.EqualTo(3f).Within(1e-3f));
+        }
+
+        [Test]
+        public void Menu_reset_returns_above_the_dock_and_recenter_carries_it()
+        {
+            var s = Build();
+            DropAt(s, 1.2f);
+            var before = Quaternion.Inverse(s.Workspace.Rotation) * (s.Menu.transform.position - s.Workspace.Origin);
+            var beforeYaw = Mathf.DeltaAngle(s.Workspace.Rotation.eulerAngles.y, s.Menu.transform.eulerAngles.y);
+            s.Head.SetPositionAndRotation(new Vector3(-1f, 1.6f, 2f), Quaternion.Euler(0f, -70f, 0f));
+            s.Workspace.Recenter();
+            var after = Quaternion.Inverse(s.Workspace.Rotation) * (s.Menu.transform.position - s.Workspace.Origin);
+            Assert.That(Vector3.Distance(before, after), Is.LessThan(1e-4f));
+            Assert.That(Mathf.DeltaAngle(s.Workspace.Rotation.eulerAngles.y, s.Menu.transform.eulerAngles.y), Is.EqualTo(beforeYaw).Within(.01f));
+
+            s.Workspace.Reset();
+            Assert.That(s.Workspace.MenuMoved, Is.False);
+            var corners = new Vector3[4];
+            s.Dock.MenuButtonRect.GetWorldCorners(corners);
+            var buttonTopRight = corners[2];
+            s.Menu.Canvas.GetWorldCorners(corners);
+            var d = Quaternion.Inverse(s.Workspace.Rotation) * (corners[3] - buttonTopRight);
+            Assert.That(d.x, Is.EqualTo(0f).Within(1e-4f));
+            Assert.That(d.y, Is.GreaterThan(0f).And.LessThan(.02f));
+            Assert.That(d.z, Is.EqualTo(-AppMenu.NearerMm * .001f).Within(1e-4f));
+            Assert.That(s.Menu.transform.lossyScale.x, Is.EqualTo(AppMenu.Scale).Within(1e-6f));
+        }
+
+        [Test]
+        public void Closed_menu_has_no_live_grab()
+        {
+            var s = Build();
+            var grab = GrabStandIn(s);
+            Assert.That(grab.Parts.All(p => !p.activeSelf), Is.True, "closed");
+            s.Workspace.OpenMenu();
+            Assert.That(grab.Parts.All(p => p.activeSelf), Is.True, "open");
+            s.Workspace.CloseMenu();
+            Assert.That(grab.Parts.All(p => !p.activeSelf), Is.True, "closed again");
+        }
+
+        [Test]
+        public void Focus_lost_ends_a_menu_grab()
+        {
+            var s = Build();
+            s.Workspace.OpenMenu();
+            var raised = 0;
+            s.Menu.MoveEnded += _ => raised++;
+            Assert.That(s.Menu.BeginMove(), Is.True);
+            s.Workspace.SetInputFocus(false);
+            Assert.That(s.Menu.IsMoving, Is.False);
+            Assert.That(raised, Is.EqualTo(0));
+            Assert.That(s.Workspace.MenuOpen, Is.True);
+        }
+
         [Test]
         public void Menu_action_closes_menu()
         {

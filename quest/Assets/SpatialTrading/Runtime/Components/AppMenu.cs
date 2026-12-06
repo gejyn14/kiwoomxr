@@ -1,4 +1,5 @@
 using System;
+using Oculus.Interaction;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -7,8 +8,9 @@ namespace SpatialTrading.Components
 {
     /// <summary>
     /// The app menu: a fixed card that opens above the dock's 메뉴 button. Title, the gateway and 키움 status lines (dot and
-    /// text, from <see cref="MenuStatus"/>), then 정면으로 · 기본 배치로 and 앱 종료. It is not a <see cref="HoloPanel"/>: it
-    /// cannot be grabbed, resized or thrown away. Its bottom-right corner sits just above the 메뉴 button and
+    /// text, from <see cref="MenuStatus"/>), then 정면으로 · 기본 배치로 and 앱 종료, and two hint lines about the Quest menu. It is
+    /// not a <see cref="HoloPanel"/>: it cannot be resized or thrown away, but it can be grabbed and moved like a panel and
+    /// reopens where it was left (<see cref="MoveEnded"/>). Until moved, its bottom-right corner sits just above the 메뉴 button and
     /// <see cref="NearerMm"/> nearer the viewer than the dock (hand plane), drawn at <see cref="Scale"/>, so it draws and is poked in front of the panels.
     /// The editor's mouse fallback reaches the buttons through <see cref="TryPress"/> (one collider each).
     /// </summary>
@@ -17,7 +19,10 @@ namespace SpatialTrading.Components
         /// <summary>Drawn at the hand plane's scale, like the dock it opens from.</summary>
         public const float Scale = Domain.SpreadLayout.HandScale;
         public const float WidthMm = 300f;
-        public const float HeightMm = 240f;
+        public const float HeightMm = 288f;
+        /// <summary>Beside 앱 종료: where the Quest home menu comes from once the app is gone.</summary>
+        public const string QuitHintText = "종료 후 Meta 버튼으로 홈 메뉴";
+        public const string SystemHintText = "홈 · 시스템 메뉴: Meta 버튼 (또는 오른손 손바닥 핀치)";
         /// <summary>Gap between the 메뉴 button's top edge and the card's bottom edge.</summary>
         public const float LiftMm = 6f;
         /// <summary>How much nearer the viewer than the dock the card sits.</summary>
@@ -39,12 +44,25 @@ namespace SpatialTrading.Components
         [SerializeField] private Button _reset;
         [SerializeField] private Button _quit;
         [SerializeField] private BoxCollider[] _colliders = new BoxCollider[0];
+        [SerializeField] private Grabbable _grabbable;
+        [SerializeField] private BoxCollider _grabBody, _grabStrip;
+        [SerializeField] private GameObject[] _grabParts = new GameObject[0];
+        [SerializeField] private Graphic _grabMark;
         private bool _wired;
+        private bool _moving;
+        private int _hovers;
+        private Vector3 _grabStart;
+        private BoxCollider _cardHit;
 
         public event Action RecenterRequested, ResetRequested, QuitRequested;
+        /// <summary>The root's world position on release, only when it moved at least <see cref="Spread.SpreadPanel.StillReleaseMeters"/>.</summary>
+        public event Action<Vector3> MoveEnded;
+        /// <summary>A grab that ended without a move (still release, focus lost): the card should go back to where it belongs.</summary>
+        public event Action MoveAbandoned;
 
         /// <summary>The card's world-space canvas (pivot at its bottom-right corner).</summary>
         public RectTransform Canvas => _canvas;
+        public bool IsMoving => _moving;
         public bool IsOpen => _canvas != null && _canvas.gameObject.activeSelf;
         public string GatewayText => _gateway != null ? _gateway.text : null;
         public string KiwoomText => _kiwoom != null ? _kiwoom.text : null;
@@ -60,6 +78,75 @@ namespace SpatialTrading.Components
         }
 
         private void Awake() => EnsureWired();
+
+        private void OnEnable()
+        {
+            if (_grabbable != null) _grabbable.WhenPointerEventRaised += OnGrabPointer;
+        }
+
+        private void OnDisable()
+        {
+            if (_grabbable != null) _grabbable.WhenPointerEventRaised -= OnGrabPointer;
+            _moving = false;
+        }
+
+        /// <summary>The generator's grab parts: the body (hand grab) and top strip (ray) colliders and everything that must
+        /// exist only while the card is open. <paramref name="grabbable"/> and <paramref name="mark"/> may be null.</summary>
+        public void ConfigureGrab(Grabbable grabbable, BoxCollider body, BoxCollider strip, GameObject[] grabParts, Graphic mark)
+        {
+            if (_grabbable != null) _grabbable.WhenPointerEventRaised -= OnGrabPointer;
+            _grabbable = grabbable; _grabBody = body; _grabStrip = strip; _grabParts = grabParts ?? new GameObject[0]; _grabMark = mark;
+            if (isActiveAndEnabled && _grabbable != null) _grabbable.WhenPointerEventRaised += OnGrabPointer;
+            ShowGrabParts(IsOpen);
+            SetGrabMarkLit();
+        }
+
+        private void ShowGrabParts(bool on)
+        {
+            foreach (var part in _grabParts) if (part != null && part.activeSelf != on) part.SetActive(on);
+        }
+
+        private void OnGrabPointer(PointerEvent e)
+        {
+            switch (e.Type)
+            {
+                case PointerEventType.Hover: _hovers++; SetGrabMarkLit(); break;
+                case PointerEventType.Unhover: _hovers = Mathf.Max(0, _hovers - 1); SetGrabMarkLit(); break;
+                case PointerEventType.Select: BeginMove(); break;
+                case PointerEventType.Unselect:
+                case PointerEventType.Cancel: EndMove(); break;
+            }
+        }
+
+        private void SetGrabMarkLit()
+        {
+            if (_grabMark == null) return;
+            var c = _grabMark.color;
+            c.a = _hovers > 0 || _moving ? HoloStyle.GrabMarkHoverAlpha : HoloStyle.GrabMarkAlpha;
+            _grabMark.color = c;
+        }
+
+        /// <summary>Starts a move (a grab or the mouse); false when closed or already moving.</summary>
+        public bool BeginMove()
+        {
+            if (_moving || !IsOpen) return false;
+            _moving = true;
+            _grabStart = transform.position;
+            SetGrabMarkLit();
+            return true;
+        }
+
+        /// <summary>Ends a move. Moved at least <see cref="Spread.SpreadPanel.StillReleaseMeters"/>: <see cref="MoveEnded"/> with the
+        /// root position; otherwise <see cref="MoveAbandoned"/>. <paramref name="drop"/> false (focus lost) never drops.</summary>
+        public void EndMove(bool drop = true)
+        {
+            if (!_moving) return;
+            _moving = false;
+            SetGrabMarkLit();
+            var still = Spread.SpreadPanel.StillReleaseMeters;
+            if (drop && (transform.position - _grabStart).sqrMagnitude >= still * still) MoveEnded?.Invoke(transform.position);
+            else MoveAbandoned?.Invoke();
+        }
 
         private void EnsureWired()
         {
@@ -98,21 +185,32 @@ namespace SpatialTrading.Components
             _kiwoom = Line("Kiwoom", font, 44f + RowH + 1f);
 
             var half = (WidthMm - 2 * Pad - Gap) * .5f;
-            const float row1 = 111f, row2 = row1 + ButtonHeightMm + 8f;
+            const float row1 = 111f, row2 = row1 + ButtonHeightMm + 8f, hintY = row2 + ButtonHeightMm + 8f;
             _recenter = ActionButton("정면으로", font, Pad, row1, half);
             _reset = ActionButton("기본 배치로", font, Pad + half + Gap, row1, half);
             // Bottom-left, away from the 메뉴 button under the card's bottom-right corner.
             _quit = ActionButton("앱 종료", font, Pad, row2, half);
+            Hint("Quit hint", font, QuitHintText, Pad + half + Gap, row2, half, ButtonHeightMm);
+            Hint("System hint", font, SystemHintText, Pad, hintY, WidthMm - 2 * Pad, HeightMm - hintY - 10f);
 
             // The card swallows mouse presses that miss a button, so they never reach a panel behind it.
             var cardHit = new GameObject("Background collider").AddComponent<BoxCollider>();
             cardHit.transform.SetParent(_canvas, false);
             cardHit.center = new Vector3(-WidthMm * .5f, HeightMm * .5f, 5f);
             cardHit.size = new Vector3(WidthMm, HeightMm, 2f);
+            _cardHit = cardHit;
             _colliders = new[] { Hit(_recenter), Hit(_reset), Hit(_quit), cardHit };
 
             Show(default(LinkSnapshot));
             _canvas.gameObject.SetActive(false);
+        }
+
+        private void Hint(string name, TMP_FontAsset font, string text, float x, float y, float width, float height)
+        {
+            var hint = Holo.Text(_canvas, name, font, 16f, HoloStyle.Muted, TextAlignmentOptions.TopLeft);
+            hint.text = text;
+            hint.textWrappingMode = TextWrappingModes.Normal;
+            Holo.Place(hint, x, y, width, height);
         }
 
         private SpatialCardGraphic Dot(string name, float y)
@@ -160,9 +258,15 @@ namespace SpatialTrading.Components
             Paint(_gatewayDot, gatewayDot);
             Paint(_kiwoomDot, kiwoomDot);
             Holo.Show(_canvas, true);
+            ShowGrabParts(true);
         }
 
-        public void Hide() => Holo.Show(_canvas, false);
+        public void Hide()
+        {
+            if (_moving) EndMove(false);
+            Holo.Show(_canvas, false);
+            ShowGrabParts(false);
+        }
 
         /// <summary>Opacity multiplier for the whole card (1 = normal).</summary>
         public void SetDim(float alpha)
@@ -176,12 +280,15 @@ namespace SpatialTrading.Components
             Holo.Paint(dot, c, c, 0f);
         }
 
-        /// <summary>Seats the card's bottom-right corner on <paramref name="bottomRight"/>, facing along <paramref name="rotation"/>.</summary>
-        public void Place(Vector3 bottomRight, Quaternion rotation)
+        /// <summary>Seats the card's bottom-right corner on <paramref name="bottomRight"/>, facing along <paramref name="rotation"/>, drawn at <paramref name="scale"/>.</summary>
+        public void Place(Vector3 bottomRight, Quaternion rotation, float scale)
         {
             transform.SetPositionAndRotation(bottomRight, rotation);
-            transform.localScale = Vector3.one * Scale;
+            transform.localScale = Vector3.one * scale;
         }
+
+        /// <summary>True for the card's own background collider (a press on it, between buttons, moves the card with the mouse).</summary>
+        public bool IsCardBody(Collider c) => c != null && c == _cardHit && c.gameObject.activeInHierarchy;
 
         /// <summary>Mouse fallback: presses the button whose collider this is (its own click path, tick included); a press on
         /// the card between buttons is taken and does nothing. False for any other collider or a closed menu.</summary>
