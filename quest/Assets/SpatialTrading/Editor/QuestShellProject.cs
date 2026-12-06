@@ -344,8 +344,7 @@ namespace SpatialTrading.Editor
             ring.color = HoloStyle.Alpha(accent, .9f);
             ring.raycastTarget = false;
 
-            QuickActionsAPI.AddPokeCanvasInteraction(canvasObject);
-            QuickActionsAPI.AddRayCanvasInteraction(canvasObject);
+            AddCanvasInteractions(canvasObject);
 
             var panel = root.AddComponent<SpreadPanel>();
             panel.Configure(id, null, content, surface, canvasObject.GetComponent<CanvasGroup>(), root.GetComponent<BoxCollider>(),
@@ -438,8 +437,7 @@ namespace SpatialTrading.Editor
             Stretch(Card(surface, "Background", HoloStyle.PanelFill, HoloStyle.Alpha(HoloStyle.Cyan, .55f), HoloStyle.LineWidth, 12f));
             var dock = root.AddComponent<SpreadDock>();
             dock.Configure(workspace, surface, _font);
-            QuickActionsAPI.AddPokeCanvasInteraction(canvasObject);
-            QuickActionsAPI.AddRayCanvasInteraction(canvasObject);
+            AddCanvasInteractions(canvasObject);
             return dock;
         }
 
@@ -452,8 +450,7 @@ namespace SpatialTrading.Editor
             menu.Configure(_font, eye);
             var canvasObject = menu.Canvas.gameObject;
             canvasObject.SetActive(true); // bound open, as it will be used; saved closed
-            QuickActionsAPI.AddPokeCanvasInteraction(canvasObject);
-            QuickActionsAPI.AddRayCanvasInteraction(canvasObject);
+            AddCanvasInteractions(canvasObject);
             canvasObject.SetActive(false);
             root.transform.localScale = Vector3.one * AppMenu.Scale; // before MenuCorner: the corners are world positions
             root.transform.SetPositionAndRotation(MenuCorner(dock), Quaternion.identity);
@@ -612,6 +609,7 @@ namespace SpatialTrading.Editor
                 PlayerSettings.GetScriptingBackend(NamedBuildTarget.Android) != ScriptingImplementation.IL2CPP)
                 throw new BuildFailedException("Android must use ARM64 IL2CPP.");
 
+            ValidateCanvasSurfaces();
             ValidateDock();
             ValidateMenu();
             ValidateFocus(rig);
@@ -668,6 +666,49 @@ namespace SpatialTrading.Editor
             if (UnityEngine.SceneManagement.SceneManager.GetActiveScene().isDirty)
                 throw new BuildFailedException("Scene setup changed while loading. Review/save it, then validate again.");
             Debug.Log("[M1] Static scene/build validation passed. This does not validate headset behavior.");
+        }
+
+        /// <summary>The SDK's poke and ray canvas bindings, re-seated to cover the whole canvas. The quick action places its
+        /// surface at the canvas pivot before stretching it, which leaves it centred on that pivot; for a corner-pivoted canvas
+        /// (the docks, the menu card) that is a corner, so the anchored offset is cleared here.</summary>
+        private static void AddCanvasInteractions(GameObject canvasObject)
+        {
+            QuickActionsAPI.AddPokeCanvasInteraction(canvasObject);
+            QuickActionsAPI.AddRayCanvasInteraction(canvasObject);
+            foreach (var pointable in canvasObject.GetComponentsInChildren<PointableCanvas>(true))
+            {
+                var rect = (RectTransform)pointable.transform;
+                rect.anchorMin = Vector2.zero;
+                rect.anchorMax = Vector2.one;
+                rect.pivot = new Vector2(.5f, .5f);
+                rect.offsetMin = rect.offsetMax = Vector2.zero;
+            }
+        }
+
+        /// <summary>Every poke and ray canvas surface covers its canvas exactly: its clip box is centred on the canvas rect and
+        /// the same size. The SDK's quick action centres the surface on the canvas pivot, so a canvas pivoted at a corner (the
+        /// docks, the menu card) would otherwise answer only around that corner and let rays fall through to what is behind.</summary>
+        private static void ValidateCanvasSurfaces()
+        {
+            foreach (var pointable in Object.FindObjectsByType<PointableCanvas>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+            {
+                var canvas = pointable.transform.parent as RectTransform;
+                if (canvas == null || canvas.GetComponent<Canvas>() == null)
+                    throw new BuildFailedException(pointable.name + " is not directly under its canvas.");
+                var clippers = pointable.GetComponentsInChildren<BoundsClipper>(true);
+                if (clippers.Length == 0) throw new BuildFailedException(pointable.name + " on " + canvas.name + " has no clip box.");
+                var rect = canvas.rect;
+                foreach (var clipper in clippers)
+                {
+                    var centre = canvas.InverseTransformPoint(clipper.transform.TransformPoint(clipper.Position));
+                    if (Mathf.Abs(centre.x - rect.center.x) > .5f || Mathf.Abs(centre.y - rect.center.y) > .5f ||
+                        Mathf.Abs(clipper.Size.x - rect.width) > .5f || Mathf.Abs(clipper.Size.y - rect.height) > .5f)
+                        throw new BuildFailedException(pointable.name + " on " + canvas.transform.root.name + "/" + canvas.name +
+                            " does not cover its canvas: centre (" + centre.x + ", " + centre.y + ") size (" + clipper.Size.x + ", " +
+                            clipper.Size.y + "), canvas centre (" + rect.center.x + ", " + rect.center.y + ") size (" + rect.width + ", " +
+                            rect.height + ").");
+                }
+            }
         }
 
         /// <summary>The fixed dock (the workspace's bound dock) and the palm dock under the tray root are the only two docks.
