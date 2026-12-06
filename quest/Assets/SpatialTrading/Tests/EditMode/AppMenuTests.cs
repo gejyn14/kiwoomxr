@@ -110,6 +110,9 @@ namespace SpatialTrading.Tests
         private static void Invoke(object target, string method) =>
             target.GetType().GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic).Invoke(target, null);
 
+        private static void Invoke(object target, string method, params object[] args) =>
+            target.GetType().GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic).Invoke(target, args);
+
         [Test]
         public void Dock_has_menu_entry_last_and_always_shown()
         {
@@ -392,6 +395,80 @@ namespace SpatialTrading.Tests
             Assert.That(PanelAlpha(s.Panel), Is.EqualTo(.35f).Within(1e-5f));
             s.Workspace.SetInputFocus(true);
             Assert.That(PanelAlpha(s.Panel), Is.EqualTo(1f).Within(1e-5f));
+        }
+
+        /// <summary>A focus guard on the workspace whose XR source reports <paramref name="xr"/> (null: no XR device).</summary>
+        private static FocusGuard Guard(Spread s, Func<bool?> xr)
+        {
+            var guard = s.Workspace.gameObject.AddComponent<FocusGuard>();
+            guard.Configure(s.Workspace);
+            typeof(FocusGuard).GetField("XrFocus", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(guard, xr);
+            return guard;
+        }
+
+        [Test]
+        public void Window_focus_is_ignored_while_XR_reports_input_focus()
+        {
+            var s = Build();
+            var guard = Guard(s, () => true);
+            Invoke(guard, "Update");
+            Invoke(guard, "OnApplicationFocus", false); // e.g. the simulator window or a capture tool took the desktop focus
+            Assert.That(s.Workspace.HasInputFocus, Is.True);
+            Assert.That(PanelAlpha(s.Panel), Is.EqualTo(1f).Within(1e-5f));
+            Assert.That(s.Interactors.All(i => i.activeSelf), Is.True);
+        }
+
+        [Test]
+        public void XR_input_focus_is_polled_each_frame()
+        {
+            var s = Build();
+            bool? xr = false;
+            var guard = Guard(s, () => xr);
+            Invoke(guard, "Update");
+            Assert.That(s.Workspace.HasInputFocus, Is.False, "the system menu took focus");
+            Invoke(guard, "OnApplicationFocus", true);
+            Assert.That(s.Workspace.HasInputFocus, Is.False, "window focus does not override XR");
+            xr = true;
+            Invoke(guard, "Update");
+            Assert.That(s.Workspace.HasInputFocus, Is.True, "back without any event");
+            s.Workspace.SetInputFocus(false); // a stale report from anywhere else
+            Invoke(guard, "Update");
+            Assert.That(s.Workspace.HasInputFocus, Is.True, "the next frame corrects it");
+            xr = false;
+            Invoke(guard, "Update");
+            xr = null; // the XR session ended while the system menu had focus
+            Invoke(guard, "Update");
+            Assert.That(s.Workspace.HasInputFocus, Is.True);
+        }
+
+        [Test]
+        public void Without_XR_window_focus_dims_and_restores()
+        {
+            var s = Build();
+            var guard = Guard(s, () => null);
+            Invoke(guard, "Update");
+            Assert.That(s.Workspace.HasInputFocus, Is.True, "no XR: polling leaves focus alone");
+            Invoke(guard, "OnApplicationFocus", false);
+            Assert.That(s.Workspace.HasInputFocus, Is.False);
+            Assert.That(PanelAlpha(s.Panel), Is.EqualTo(.35f).Within(1e-5f));
+            Invoke(guard, "Update");
+            Assert.That(s.Workspace.HasInputFocus, Is.False, "still unfocused until the window is back");
+            Invoke(guard, "OnApplicationFocus", true);
+            Assert.That(s.Workspace.HasInputFocus, Is.True);
+            Assert.That(PanelAlpha(s.Panel), Is.EqualTo(1f).Within(1e-5f));
+        }
+
+        [Test]
+        public void Disabling_the_guard_restores_focus()
+        {
+            var s = Build();
+            var guard = Guard(s, () => false);
+            Invoke(guard, "Update");
+            Assert.That(s.Workspace.HasInputFocus, Is.False);
+            Invoke(guard, "OnDisable");
+            Assert.That(s.Workspace.HasInputFocus, Is.True);
+            Assert.That(PanelAlpha(s.Panel), Is.EqualTo(1f).Within(1e-5f));
+            Assert.That(s.Interactors.All(i => i.activeSelf), Is.True);
         }
 
         [Test]
