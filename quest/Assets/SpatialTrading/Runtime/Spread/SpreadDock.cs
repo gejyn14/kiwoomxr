@@ -8,9 +8,9 @@ using UnityEngine.UI;
 namespace SpatialTrading.Spread
 {
     /// <summary>
-    /// Always-visible restore dock under the left end of the eye row: one button per dismissed panel (short name), then
-    /// "기본 배치로" and the app menu button (메뉴) last. It grows to the right with its content, stays flat and follows the
-    /// workspace origin and rotation.
+    /// Always-visible restore dock on the hand plane, left of the 주문창 and pinned at its right end: one button per
+    /// dismissed panel (short name), then "기본 배치로" and the app menu button (메뉴) last. It grows to the left with its
+    /// content, is drawn at the hand plane's scale, stays flat and follows the workspace origin and rotation.
     /// The editor's mouse fallback reaches the buttons through <see cref="TryPress"/> (one collider each).
     /// </summary>
     public sealed class SpreadDock : MonoBehaviour
@@ -21,8 +21,13 @@ namespace SpatialTrading.Spread
         public const float ResetWidthMm = 150f;
         public const float ButtonHeightMm = 55f;
         public const float HeightMm = 60f;
-        /// <summary>Top-left corner in workspace space: left edge at the eye row's x = −13 cells, top 5 mm under its bottom.</summary>
-        public static readonly Vector3 LocalTopLeft = new Vector3(-13 * SpreadLayout.CellMeters, -7 * SpreadLayout.CellMeters - 0.005f, SpreadWorkspace.EyeDistance);
+        /// <summary>Drawn at the hand plane's scale, like the 주문창 beside it.</summary>
+        public const float Scale = SpreadLayout.HandScale;
+        /// <summary>Top-right corner in workspace metres: 20 mm left of the 주문창, bottoms level, on the hand plane.</summary>
+        public static readonly Vector3 LocalTopRight = new Vector3(
+            SpreadLayout.TraderDefault()[PanelId.Order].X * SpreadLayout.HandCellMeters - 0.020f,
+            SpreadLayout.TraderDefault()[PanelId.Order].Y * SpreadLayout.HandCellMeters + SpreadWorkspace.HandHeight + HeightMm * Scale * .001f,
+            SpreadWorkspace.HandDistance);
 
         public enum EntryKind { Panel, Reset, Menu }
 
@@ -52,7 +57,7 @@ namespace SpatialTrading.Spread
         {
             _workspace = workspace;
             _canvas = canvas;
-            canvas.pivot = canvas.anchorMin = canvas.anchorMax = new Vector2(0f, 1f);
+            canvas.pivot = canvas.anchorMin = canvas.anchorMax = new Vector2(1f, 1f);
             canvas.anchoredPosition = Vector2.zero;
             _group = Group();
             var list = new System.Collections.Generic.List<Entry>();
@@ -139,8 +144,15 @@ namespace SpatialTrading.Spread
         public void Refresh()
         {
             if (_canvas == null) return;
-            var x = PadMm;
             var count = 0;
+            foreach (var entry in _entries)
+            {
+                if (entry?.Rect == null || entry.Kind != EntryKind.Panel) continue;
+                if (_workspace != null && _workspace.Layout.IsDismissed(entry.Id)) count++;
+            }
+            var canvasWidth = SpreadLayout.DockWidthMm(count);
+            _canvas.sizeDelta = new Vector2(canvasWidth, HeightMm);
+            var x = PadMm;
             foreach (var entry in _entries)
             {
                 if (entry?.Rect == null) continue;
@@ -148,26 +160,25 @@ namespace SpatialTrading.Spread
                 entry.Button.gameObject.SetActive(on);
                 if (entry.Collider != null) entry.Collider.gameObject.SetActive(on);
                 if (!on) continue;
-                if (entry.Kind == EntryKind.Panel) count++;
                 var width = entry.Rect.sizeDelta.x;
                 Holo.Place(entry.Button, x, (HeightMm - ButtonHeightMm) * .5f, width, ButtonHeightMm);
                 if (entry.Collider != null)
                 {
                     entry.Collider.transform.localPosition = Vector3.zero;
                     entry.Collider.transform.localRotation = Quaternion.identity;
-                    entry.Collider.center = new Vector3((x + width * .5f) * .001f, -HeightMm * .5f * .001f, 0f);
+                    entry.Collider.center = new Vector3((x + width * .5f - canvasWidth) * .001f, -HeightMm * .5f * .001f, 0f);
                     entry.Collider.size = new Vector3(width * .001f, ButtonHeightMm * .001f, .01f);
                 }
                 x += width + GapMm;
             }
-            _canvas.sizeDelta = new Vector2(SpreadLayout.DockWidthMm(count), HeightMm);
         }
 
         /// <summary>Re-seats the dock on the workspace origin and rotation (called with the panels' placement).</summary>
         public void Place()
         {
             if (_workspace == null) return;
-            transform.SetPositionAndRotation(_workspace.Origin + _workspace.Rotation * LocalTopLeft, _workspace.Rotation);
+            transform.SetPositionAndRotation(_workspace.Origin + _workspace.Rotation * LocalTopRight, _workspace.Rotation);
+            transform.localScale = Vector3.one * Scale;
         }
     }
 }

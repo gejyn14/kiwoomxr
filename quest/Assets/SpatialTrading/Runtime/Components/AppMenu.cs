@@ -9,16 +9,18 @@ namespace SpatialTrading.Components
     /// The app menu: a fixed card that opens above the dock's 메뉴 button. Title, the gateway and 키움 status lines (dot and
     /// text, from <see cref="MenuStatus"/>), then 정면으로 · 기본 배치로 and 앱 종료. It is not a <see cref="HoloPanel"/>: it
     /// cannot be grabbed, resized or thrown away. Its bottom-right corner sits just above the 메뉴 button and
-    /// <see cref="NearerMm"/> nearer the viewer than the eye plane, so it draws and is poked in front of the panels.
+    /// <see cref="NearerMm"/> nearer the viewer than the dock (hand plane), drawn at <see cref="Scale"/>, so it draws and is poked in front of the panels.
     /// The editor's mouse fallback reaches the buttons through <see cref="TryPress"/> (one collider each).
     /// </summary>
     public sealed class AppMenu : MonoBehaviour
     {
+        /// <summary>Drawn at the hand plane's scale, like the dock it opens from.</summary>
+        public const float Scale = Domain.SpreadLayout.HandScale;
         public const float WidthMm = 300f;
         public const float HeightMm = 240f;
         /// <summary>Gap between the 메뉴 button's top edge and the card's bottom edge.</summary>
         public const float LiftMm = 6f;
-        /// <summary>How much nearer the viewer than the eye plane (and the dock) the card sits.</summary>
+        /// <summary>How much nearer the viewer than the dock the card sits.</summary>
         public const float NearerMm = 30f;
         public const float ButtonHeightMm = 55f;
         private const float Pad = 14f;
@@ -175,7 +177,11 @@ namespace SpatialTrading.Components
         }
 
         /// <summary>Seats the card's bottom-right corner on <paramref name="bottomRight"/>, facing along <paramref name="rotation"/>.</summary>
-        public void Place(Vector3 bottomRight, Quaternion rotation) => transform.SetPositionAndRotation(bottomRight, rotation);
+        public void Place(Vector3 bottomRight, Quaternion rotation)
+        {
+            transform.SetPositionAndRotation(bottomRight, rotation);
+            transform.localScale = Vector3.one * Scale;
+        }
 
         /// <summary>Mouse fallback: presses the button whose collider this is (its own click path, tick included); a press on
         /// the card between buttons is taken and does nothing. False for any other collider or a closed menu.</summary>

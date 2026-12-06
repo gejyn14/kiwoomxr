@@ -386,10 +386,11 @@ namespace SpatialTrading.Editor
                 if (otherId == id || o.Plane != SpatialTrading.Domain.Plane.Eye || layout.IsDismissed(otherId)) continue;
                 if (x0 < (o.X + o.Width) * cell && x1 > o.X * cell && y0 < (o.Y + o.Height) * cell && y1 > o.Y * cell) return true;
             }
-            var top = SpreadDock.LocalTopLeft;
-            var dockRight = top.x + SpreadLayout.DockWidthMm(DockedCount - (SpreadLayout.Docked(id) ? 1 : 0)) * .001f;
+            var top = SpreadDock.LocalTopRight;
+            var dockRight = top.x;
+            var dockLeft = top.x - SpreadLayout.DockWidthMm(DockedCount - (SpreadLayout.Docked(id) ? 1 : 0)) * .001f;
             var dockBottom = top.y - SpreadDock.HeightMm * .001f;
-            return x0 < dockRight && x1 > top.x && y0 < top.y && y1 > dockBottom;
+            return x0 < dockRight && x1 > dockLeft && y0 < top.y && y1 > dockBottom;
         }
 
         /// <summary>Panels with a dock button and tray icon (every panel but the article).</summary>
@@ -421,7 +422,7 @@ namespace SpatialTrading.Editor
         private static SpreadDock BuildDock(SpreadWorkspace workspace, Camera eye)
         {
             var root = new GameObject("Spread Dock");
-            root.transform.SetPositionAndRotation(AuthoringHead + SpreadDock.LocalTopLeft, Quaternion.identity);
+            root.transform.SetPositionAndRotation(AuthoringHead + SpreadDock.LocalTopRight, Quaternion.identity);
             var canvasObject = new GameObject("Dock surface", typeof(RectTransform), typeof(Canvas), typeof(GraphicRaycaster));
             canvasObject.transform.SetParent(root.transform, false);
             var surface = (RectTransform)canvasObject.transform;
@@ -743,10 +744,10 @@ namespace SpatialTrading.Editor
                 canvas.GetComponentsInChildren<PokeInteractable>(true).Length == 0 || canvas.GetComponentsInChildren<RayInteractable>(true).Length == 0)
                 throw new BuildFailedException("Dock canvas is missing world-space or poke/ray bindings.");
             var topLeft = dock.transform.position - AuthoringHead;
-            if ((topLeft - SpreadDock.LocalTopLeft).sqrMagnitude > 1e-8f || !Flat(dock.transform.rotation))
+            if ((topLeft - SpreadDock.LocalTopRight).sqrMagnitude > 1e-8f || !Flat(dock.transform.rotation))
                 throw new BuildFailedException("Dock is not at its flat default position under the eye row.");
-            var left = topLeft.x;
-            var right = left + SpreadLayout.DockWidthMm(dockedCount) * .001f;
+            var right = topLeft.x;
+            var left = right - SpreadLayout.DockWidthMm(dockedCount) * .001f;
             var top = topLeft.y;
             var bottom = top - SpreadDock.HeightMm * .001f;
             var defaults = SpreadLayout.TraderDefault();

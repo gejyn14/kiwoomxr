@@ -174,6 +174,55 @@ namespace SpatialTrading.Tests
         }
 
         [Test]
+        public void Dock_sits_on_the_hand_plane_left_of_the_order_panel()
+        {
+            var s = Build();
+            var local = Quaternion.Inverse(s.Workspace.Rotation) * (s.Dock.transform.position - s.Workspace.Origin);
+            Assert.That((local - SpreadDock.LocalTopRight).magnitude, Is.LessThan(1e-4f));
+            Assert.That(s.Dock.transform.localScale.x, Is.EqualTo(SpreadLayout.HandScale).Within(1e-6f));
+            var order = SpreadLayout.TraderDefault()[PanelId.Order];
+            Assert.That(SpreadDock.LocalTopRight.x, Is.EqualTo(order.X * SpreadLayout.HandCellMeters - .02f).Within(1e-5f));
+            Assert.That(SpreadDock.LocalTopRight.y - SpreadDock.HeightMm * SpreadLayout.HandScale * .001f,
+                Is.EqualTo(order.Y * SpreadLayout.HandCellMeters + SpreadWorkspace.HandHeight).Within(1e-5f), "bottoms line up");
+            Assert.That(SpreadDock.LocalTopRight.z, Is.EqualTo(SpreadWorkspace.HandDistance));
+        }
+
+        [Test]
+        public void Dock_grows_left_with_menu_and_reset_pinned()
+        {
+            var s = Build();
+            s.Dock.Refresh();
+            var menu = s.Dock.Entries.Last();
+            var reset = s.Dock.Entries.First(e => e.Kind == SpreadDock.EntryKind.Reset);
+            var corners = new Vector3[4];
+            menu.Rect.GetWorldCorners(corners); var menuBefore = corners[2];
+            reset.Rect.GetWorldCorners(corners); var resetBefore = corners[2];
+            s.Dock.Canvas.GetWorldCorners(corners); var dockRightBefore = corners[2];
+            foreach (PanelId id in System.Enum.GetValues(typeof(PanelId))) if (SpreadLayout.Docked(id)) s.Workspace.Layout.Dismiss(id);
+            s.Dock.Refresh();
+            menu.Rect.GetWorldCorners(corners); Assert.That((corners[2] - menuBefore).magnitude, Is.LessThan(1e-5f));
+            reset.Rect.GetWorldCorners(corners); Assert.That((corners[2] - resetBefore).magnitude, Is.LessThan(1e-5f));
+            s.Dock.Canvas.GetWorldCorners(corners);
+            Assert.That((corners[2] - dockRightBefore).magnitude, Is.LessThan(1e-5f), "right edge pinned");
+            Assert.That(s.Dock.Canvas.sizeDelta.x, Is.EqualTo(SpreadLayout.DockWidthMm(6)));
+        }
+
+        [Test]
+        public void Dock_colliders_sit_on_their_buttons()
+        {
+            var s = Build();
+            s.Workspace.Layout.Dismiss(PanelId.Watchlist);
+            s.Dock.Refresh();
+            var corners = new Vector3[4];
+            foreach (var e in s.Dock.Entries.Where(e => e.Button.gameObject.activeSelf))
+            {
+                e.Rect.GetWorldCorners(corners);
+                var centre = (corners[0] + corners[2]) * .5f;
+                Assert.That((e.Collider.bounds.center - centre).magnitude, Is.LessThan(1e-4f), e.Rect.name);
+            }
+        }
+
+        [Test]
         public void Menu_sits_above_the_menu_button_nearer_than_the_panels()
         {
             var s = Build();
@@ -188,7 +237,8 @@ namespace SpatialTrading.Tests
             var d = Quaternion.Inverse(rot) * (cardBottomRight - buttonTopRight);
             Assert.That(d.x, Is.EqualTo(0f).Within(1e-4f), "right edges line up");
             Assert.That(d.y, Is.GreaterThan(0f).And.LessThan(.02f), "just above the button");
-            Assert.That(d.z, Is.EqualTo(-AppMenu.NearerMm * .001f).Within(1e-4f), "nearer the viewer than the eye plane");
+            Assert.That(d.z, Is.EqualTo(-AppMenu.NearerMm * .001f).Within(1e-4f), "nearer the viewer than the dock");
+            Assert.That(s.Menu.transform.lossyScale.x, Is.EqualTo(AppMenu.Scale).Within(1e-6f));
             Assert.That(card.rect.width, Is.EqualTo(AppMenu.WidthMm));
             Assert.That(card.rect.height, Is.EqualTo(AppMenu.HeightMm));
             Assert.That(Quaternion.Angle(s.Menu.Canvas.rotation, rot), Is.LessThan(.01f));

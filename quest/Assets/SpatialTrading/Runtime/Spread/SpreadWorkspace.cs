@@ -330,7 +330,7 @@ namespace SpatialTrading.Spread
         }
 
         /// <summary>Seats the menu's bottom-right corner just above the 메뉴 button (which moves right as panels are dismissed),
-        /// <see cref="AppMenu.NearerMm"/> nearer than the eye plane, facing the workspace forward.</summary>
+        /// <see cref="AppMenu.NearerMm"/> nearer than the dock, facing the workspace forward.</summary>
         private void PlaceMenu()
         {
             if (!MenuOpen) return; // a closed menu is placed when it opens
@@ -346,8 +346,8 @@ namespace SpatialTrading.Spread
             else
             {
                 // No dock: where its 메뉴 button sits with nothing dismissed.
-                var local = SpreadDock.LocalTopLeft + new Vector3((SpreadLayout.DockWidthMm(0) - SpreadDock.PadMm) * .001f,
-                    -(SpreadDock.HeightMm - SpreadDock.ButtonHeightMm) * .5f * .001f, 0f);
+                var local = SpreadDock.LocalTopRight + new Vector3(-SpreadDock.PadMm * SpreadDock.Scale * .001f,
+                    -(SpreadDock.HeightMm - SpreadDock.ButtonHeightMm) * .5f * SpreadDock.Scale * .001f, 0f);
                 topRight = _originPosition + _originRotation * local;
             }
             _menu.Place(topRight + _originRotation * new Vector3(0f, AppMenu.LiftMm * .001f, -AppMenu.NearerMm * .001f), _originRotation);
