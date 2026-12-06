@@ -66,10 +66,9 @@ namespace SpatialTrading.Spread
         private bool _started;
         private readonly LatestRequest _articleRequest = new LatestRequest();
 
-        private enum MouseDrag { None, Move, Resize, Spin, Icon }
+        private enum MouseDrag { None, Move, Resize, Spin }
         private MouseDrag _drag;
         private SpreadPanel _dragPanel;
-        private int _dragIcon = -1;
         private Transform _dragTarget;
         private UnityEngine.Plane _dragPlane;
         private Vector3 _dragOffset;
@@ -386,15 +385,15 @@ namespace SpatialTrading.Spread
             }
             foreach (var panel in _panels) if (panel != null) panel.SetDim(alpha);
             if (_dock != null) _dock.SetDim(alpha);
+            if (_tray != null && _tray.Dock != null) _tray.Dock.SetDim(alpha);
             if (_menu != null) _menu.SetDim(alpha);
         }
 
-        /// <summary>Settles anything mid-grab: panels (move, resize, spin), tray icons and the editor's mouse drag.</summary>
+        /// <summary>Settles anything mid-grab: panels (move, resize, spin) and the editor's mouse drag.</summary>
         private void EndHolds()
         {
             foreach (var panel in _panels) if (panel != null && panel.IsHeld) panel.EndHold();
-            if (_tray != null) _tray.CancelDrags();
-            _drag = MouseDrag.None; _dragPanel = null; _dragTarget = null; _dragIcon = -1;
+            _drag = MouseDrag.None; _dragPanel = null; _dragTarget = null;
         }
 
         // ---------- selection and order ticket ----------
@@ -844,6 +843,7 @@ namespace SpatialTrading.Spread
             {
                 if (!Physics.Raycast(ray, out var hit, 6f)) return;
                 if (_dock != null && _dock.TryPress(hit.collider)) return;
+                if (_tray != null && _tray.Dock != null && _tray.Dock.TryPress(hit.collider)) return;
                 if (_menu != null && _menu.TryPress(hit.collider)) return;
                 _pressAt = at;
                 _pressPoint = hit.point;
@@ -868,11 +868,6 @@ namespace SpatialTrading.Spread
                     if (!panel.BeginMove()) return;
                     _drag = MouseDrag.Move; _dragPanel = panel; _dragTarget = panel.transform;
                 }
-                else if (_tray != null && _tray.TryGetIcon(hit.collider, out var icon))
-                {
-                    _drag = MouseDrag.Icon; _dragIcon = icon; _dragTarget = hit.collider.transform; _tray.BeginIconDrag(icon);
-                }
-                else if (_tray != null && _tray.IsResetCollider(hit.collider)) { Reset(); return; }
                 else return;
                 _dragPlane = new UnityEngine.Plane(_dragTarget.forward, _dragTarget.position);
                 _dragOffset = _dragPlane.Raycast(ray, out var d) ? _dragTarget.position - ray.GetPoint(d) : Vector3.zero;
@@ -902,9 +897,8 @@ namespace SpatialTrading.Spread
                 }
                 case MouseDrag.Resize: _dragPanel.EndResize(); break;
                 case MouseDrag.Spin: _dragPanel.EndSpin(); break;
-                case MouseDrag.Icon: _tray.EndIconDrag(_dragIcon); break;
             }
-            _drag = MouseDrag.None; _dragPanel = null; _dragTarget = null; _dragIcon = -1;
+            _drag = MouseDrag.None; _dragPanel = null; _dragTarget = null;
         }
     }
 }

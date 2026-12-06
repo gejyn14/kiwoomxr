@@ -473,65 +473,28 @@ namespace SpatialTrading.Editor
                 .Concat(rig.GetComponentsInChildren<DistanceGrabInteractor>(true).Select(i => i.gameObject))
                 .Concat(rig.GetComponentsInChildren<Oculus.Interaction.HandGrab.DistanceHandGrabInteractor>(true).Select(i => i.gameObject));
 
-        /// <summary>The restore tray: a canvas with "기본 배치로" (poke/ray) and one grabbable icon per panel.</summary>
+        /// <summary>The palm dock: a second dock built as <see cref="BuildDock"/> does, under the tray root.
+        /// Compile-only stopgap; the palm dock task refactors and validates it.</summary>
         private static void BuildTray(PalmTray tray, SpreadWorkspace workspace, Camera eye)
         {
             var root = new GameObject("Palm Tray");
             root.transform.SetPositionAndRotation(AuthoringHead + PalmTray.PinnedOffset, Quaternion.identity);
-            var canvasObject = new GameObject("Tray surface", typeof(RectTransform), typeof(Canvas), typeof(GraphicRaycaster));
-            canvasObject.transform.SetParent(root.transform, false);
+            var dockRoot = new GameObject("Palm Dock");
+            dockRoot.transform.SetParent(root.transform, false);
+            dockRoot.transform.localScale = Vector3.one * SpreadDock.Scale;
+            var canvasObject = new GameObject("Dock surface", typeof(RectTransform), typeof(Canvas), typeof(GraphicRaycaster));
+            canvasObject.transform.SetParent(dockRoot.transform, false);
             var surface = (RectTransform)canvasObject.transform;
-            surface.sizeDelta = new Vector2(2 * PalmTray.PadMm + PalmTray.ResetWidthMm, PalmTray.HeightMm);
             surface.localScale = Vector3.one * 0.001f;
             var canvas = canvasObject.GetComponent<Canvas>();
             canvas.renderMode = RenderMode.WorldSpace;
             canvas.worldCamera = eye;
             Stretch(Card(surface, "Background", HoloStyle.PanelFill, HoloStyle.Alpha(HoloStyle.Cyan, .55f), HoloStyle.LineWidth, 12f));
-
-            var resetCard = Card(surface, "Reset", HoloStyle.Alpha(HoloStyle.Cyan, .12f), HoloStyle.Cyan, HoloStyle.LineWidth, 8f);
-            resetCard.raycastTarget = true;
-            var resetRect = resetCard.rectTransform;
-            resetRect.anchorMin = resetRect.anchorMax = resetRect.pivot = new Vector2(.5f, .5f);
-            resetRect.sizeDelta = new Vector2(PalmTray.ResetWidthMm, PalmTray.HeightMm - 2 * PalmTray.PadMm);
-            var button = resetCard.gameObject.AddComponent<Button>();
-            button.targetGraphic = resetCard;
-            button.navigation = new Navigation { mode = Navigation.Mode.None };
-            var glow = Card(resetRect, "Glow", Color.clear, Color.clear, HoloStyle.LineWidth, 8f);
-            Stretch(glow);
-            resetCard.gameObject.AddComponent<ButtonFeedback>().Configure(glow, HoloStyle.Cyan);
-            var resetLabel = Text(resetRect, "Label", "기본 배치로", 20f, HoloStyle.Ink);
-            Stretch(resetLabel);
-            var resetCollider = new GameObject("Reset collider").AddComponent<BoxCollider>();
-            resetCollider.transform.SetParent(root.transform, false);
+            var dock = dockRoot.AddComponent<SpreadDock>();
+            dock.Configure(workspace, surface, _font);
             QuickActionsAPI.AddPokeCanvasInteraction(canvasObject);
             QuickActionsAPI.AddRayCanvasInteraction(canvasObject);
-
-            var icons = new System.Collections.Generic.List<PalmTray.Icon>();
-            foreach (PanelId id in Enum.GetValues(typeof(PanelId)))
-            {
-                if (!SpreadLayout.Docked(id)) continue; // the article has no tray icon, as it has no dock button
-                var icon = new GameObject("Tray icon " + id);
-                icon.transform.SetParent(root.transform, false);
-                var collider = icon.AddComponent<BoxCollider>();
-                collider.size = new Vector3(PalmTray.IconMm * .001f, PalmTray.IconMm * .001f, .02f);
-                var body = icon.AddComponent<Rigidbody>();
-                QuickActionsAPI.AddGrabInteraction(icon);
-                QuickActionsAPI.AddRayGrabInteraction(icon);
-                ConfigureGrab(icon, body);
-                var face = new GameObject("Icon face", typeof(RectTransform), typeof(Canvas));
-                face.transform.SetParent(icon.transform, false);
-                var faceCanvas = face.GetComponent<Canvas>();
-                faceCanvas.renderMode = RenderMode.WorldSpace;
-                faceCanvas.worldCamera = eye;
-                var faceRect = (RectTransform)face.transform;
-                faceRect.sizeDelta = Vector2.one * PalmTray.IconMm;
-                faceRect.localScale = Vector3.one * 0.001f;
-                Stretch(Card(faceRect, "Icon", new Color(.02f, .09f, .12f, .92f), HoloStyle.Cyan, HoloStyle.LineWidth, 10f));
-                Stretch(Text(faceRect, "Label", PalmTray.Abbreviation(id), 20f, HoloStyle.Ink));
-                icon.SetActive(false);
-                icons.Add(new PalmTray.Icon { Id = id, Root = icon.transform, Collider = collider, Grabbable = icon.GetComponent<Grabbable>() });
-            }
-            tray.Configure(workspace, root.transform, surface, resetRect, button, resetCollider, icons.ToArray());
+            tray.Configure(workspace, root.transform, dock);
             root.SetActive(false);
         }
 
